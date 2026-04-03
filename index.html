@@ -1,0 +1,2266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Flip Side — Misinformation Rapid Response Tool</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+<style>
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  .animate-spin { animation: spin 1s linear infinite; }
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  pre { font-family: inherit; }
+  .sidebar-btn { transition: all 0.15s; }
+  .sidebar-btn:hover { background: #f3f4f6; }
+  .sidebar-btn.active { background: #111827; color: white; }
+  .sidebar-btn.active:hover { background: #1f2937; }
+  .input-mode-btn { transition: all 0.15s; }
+  .input-mode-btn.active { background: #111827; color: white; border-color: #111827; }
+  .ig-card { aspect-ratio: 1/1; background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); }
+  /* Slide-out panel */
+  .training-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 440px; background: white; box-shadow: -4px 0 24px rgba(0,0,0,0.12); z-index: 50; transform: translateX(100%); transition: transform 0.3s ease; overflow: hidden; display: flex; flex-direction: column; }
+  .training-panel.open { transform: translateX(0); }
+  .training-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.15); z-index: 40; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+  .training-overlay.open { opacity: 1; pointer-events: auto; }
+  .training-tab { padding: 6px 12px; font-size: 11px; border: 1px solid #e5e7eb; border-radius: 6px; cursor: pointer; background: white; color: #6b7280; transition: all 0.15s; white-space: nowrap; }
+  .training-tab.active { background: #111827; color: white; border-color: #111827; }
+  .training-tab:hover:not(.active) { border-color: #9ca3af; }
+  .kb-card { background: white; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; margin-bottom: 6px; transition: all 0.15s; }
+  .kb-card:hover { border-color: #9ca3af; box-shadow: 0 1px 4px rgba(0,0,0,0.06); }
+  .edit-input { width: 100%; padding: 6px 8px; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12px; font-family: inherit; outline: none; box-sizing: border-box; }
+  .edit-input:focus { border-color: #111827; box-shadow: 0 0 0 1px #111827; }
+  .edit-textarea { width: 100%; padding: 6px 8px; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12px; font-family: inherit; outline: none; resize: vertical; min-height: 50px; box-sizing: border-box; }
+  .edit-textarea:focus { border-color: #111827; box-shadow: 0 0 0 1px #111827; }
+  .small-btn { padding: 3px 8px; font-size: 11px; border-radius: 4px; border: 1px solid #e5e7eb; background: white; cursor: pointer; transition: all 0.15s; }
+  .small-btn:hover { background: #f3f4f6; }
+  .small-btn.danger { color: #dc2626; border-color: #fecaca; }
+  .small-btn.danger:hover { background: #fef2f2; }
+  .small-btn.primary { background: #111827; color: white; border-color: #111827; }
+  .small-btn.primary:hover { background: #374151; }
+  /* Main content shifts when panel is open */
+  .main-wrap { transition: margin-right 0.3s ease; }
+  .main-wrap.shifted { margin-right: 440px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useRef, useCallback, useEffect, useMemo } = React;
+
+// ============================================================
+// THE FLIP SIDE — Misinformation Rapid Response Tool v5
+// + Slide-out Training Studio
+// + Article-Specific Claim Extraction (fixed)
+// ============================================================
+
+const DEFAULT_KB = {
+  facts: {
+    bail: [
+      "NY bail reform (Jan 1, 2020) eliminated cash bail for most misdemeanors and non-violent felonies.",
+      "Violent felonies were NEVER affected — judges always could and still can set bail for violent felony charges.",
+      "The purpose of bail in NY is solely to ensure return to court — NOT to punish or predict future behavior.",
+      "NY is one of only four states that does NOT allow 'dangerousness' as a factor in bail decisions.",
+      "'Least restrictive means' standard requires judges to use the least restrictive condition to ensure court return.",
+      "Bail reform brought NY in line with the majority of US jurisdictions on pretrial release practices."
+    ],
+    discovery: [
+      "Prior to 2020, NY was one of only 4 states allowing prosecutors to withhold evidence until right before trial.",
+      "~98% of cases never go to trial — most guilty pleas entered without defendants seeing evidence.",
+      "Discovery reform requires 'open file discovery' — defendants can see evidence in prosecution/police possession.",
+      "The law only requires prosecutors to review their own files and coordinate with arresting police.",
+      "Discovery reform brought NY in line with standard practice across the country.",
+      "Prosecutors previously could condition plea deals on defendants agreeing NOT to request discovery."
+    ],
+    stats: [
+      { s: "~95%", c: "of people released pretrial are NOT rearrested", src: "Data Collaborative for Justice, John Jay College", url: "https://datacollaborativeforjustice.org" },
+      { s: "99%", c: "of released pretrial are NOT rearrested for violent felonies", src: "Data Collaborative for Justice, John Jay College", url: "https://datacollaborativeforjustice.org" },
+      { s: "8.7%", c: "reduction in overall rearrests in NYC post-reform", src: "DCJ at John Jay College", url: "https://datacollaborativeforjustice.org" },
+      { s: "6.8%", c: "reduction in felony rearrests in NYC post-reform", src: "DCJ at John Jay College", url: "https://datacollaborativeforjustice.org" },
+      { s: "5%", c: "reduction in violent felony rearrests in NYC post-reform", src: "DCJ at John Jay College", url: "https://datacollaborativeforjustice.org" },
+      { s: "2.7%", c: "decrease in felony rearrests in suburbs/upstate post-reform", src: "DCJ at John Jay College", url: "https://datacollaborativeforjustice.org" },
+      { s: "93%", c: "of people incarcerated pretrial in NYC are non-white", src: "NYC Mayor's Office of Criminal Justice", url: "" },
+      { s: "$556,539", c: "annual cost to incarcerate one person at Rikers ($1,525/day)", src: "NYC Independent Budget Office", url: "" },
+      { s: "74,738", c: "fewer detained cases 2020-2024 vs. 2019 practices", src: "DCJ at John Jay College", url: "" },
+      { s: "Improved", c: "Court appearance rates improved after bail reform vs. prior 4 years", src: "DCJ at John Jay College", url: "https://datacollaborativeforjustice.org" }
+    ]
+  },
+  patterns: [
+    { id: "wrong_case", label: "Wrong Case Type", desc: "Blaming bail reform for violent felony cases it doesn't cover", rebuttal: "Bail reform only affected misdemeanors and non-violent felonies. Judges always had — and still have — full discretion to set bail for violent felonies. This case has nothing to do with bail reform.", freq: "Very High", actors: ["NYPD","NY Post","Various DAs"], briefings: ["justicenotfear.org/debunk/nypd-subway-bail-reform-lies/","justicenotfear.org/debunk/Johnson-City-Statement/"] },
+    { id: "corr_caus", label: "Correlation ≠ Causation", desc: "Attributing crime increases to reform without evidence", rebuttal: "Multiple peer-reviewed studies (John Jay, DCJ, Brennan Center) found no causal link between bail reform and crime increases. National crime trends affected states with and without reform equally. Rearrest rates remained stable or improved.", freq: "Very High", actors: ["Gov. Hochul","Various DAs","NY Post"], briefings: ["justicenotfear.org/debunk/hochul-bail-reform/"] },
+    { id: "anecdote", label: "Anecdote Over Data", desc: "Using individual cases to argue against systemic reform", rebuttal: "Individual cases don't represent systemic outcomes. Data covering hundreds of thousands of cases shows reform is working. ~95% of released people are not rearrested; 99% are not rearrested for violent felonies.", freq: "Very High", actors: ["NY Post","NYPD","Local news"], briefings: ["justicenotfear.org/debunk/"] },
+    { id: "own_data", label: "Own Data Contradicts", desc: "Officials' own jurisdiction data disproves their claims", rebuttal: "The officials' own published data contradicts their claims. Westchester saw double-digit drops in ALL crime measures while officials falsely blamed reform.", freq: "High", actors: ["Westchester officials","Nassau mayors"], briefings: ["justicenotfear.org/debunk/westchester-county/"] },
+    { id: "jud_disc", label: "Judicial Discretion Confusion", desc: "Conflating judge's choice with bail reform mandate", rebuttal: "This was a judicial decision, not a bail reform mandate. The judge had full authority to set bail and chose release. Officials love judicial discretion when it means detention, and attack it when it means release.", freq: "High", actors: ["NYPD","Media","Prosecutors"], briefings: ["justicenotfear.org/debunk/nypd-subway-bail-reform-lies/"] },
+    { id: "disc_burden", label: "Discovery Burden Myth", desc: "Claiming discovery reform is unworkable for prosecutors", rebuttal: "Discovery reform only requires prosecutors to share evidence already in their possession. Most states already had these requirements. The old system allowed 98% of guilty pleas without defendants seeing evidence.", freq: "High", actors: ["Various DAs","Manhattan Institute"], briefings: ["justicenotfear.org/debunk/discovery-reform-new-york-post-manhattan-institute/"] },
+    { id: "police_lies", label: "Police Testimony Debunked", desc: "Law enforcement claims contradicted by courts", rebuttal: "The police narrative was directly contradicted by court findings. A judge found the police testimony 'had no value.' This underscores why we need reforms ensuring transparency and accountability.", freq: "Moderate", actors: ["NYPD"], briefings: ["justicenotfear.org/debunk/"] },
+    { id: "racial_erase", label: "Racial Framing Erasure", desc: "Ignoring that 93% of pretrial detainees in NYC are non-white", rebuttal: "The pre-reform system was deeply discriminatory: 93% of people jailed pretrial in NYC were non-white. Bail reform addresses a system that punished poverty and race. Any rollback disproportionately harms communities of color.", freq: "High", actors: ["Most critics"], briefings: ["justicenotfear.org/new-york/"] }
+  ],
+  actors: {
+    "ny_post": { name: "New York Post", note: "Consistent editorial campaign against reform. Publishes individual cases without systemic context.", articles: [], lastSeen: "" },
+    "manhattan_institute": { name: "Manhattan Institute", note: "Publishes cherry-picked data reports debunked for methodological issues.", articles: [], lastSeen: "" },
+    "nypd": { name: "NYPD", note: "Regularly attributes violent felony cases to bail reform despite reform not applying.", articles: [], lastSeen: "" },
+    "gov_hochul": { name: "Gov. Hochul", note: "Proposed rollbacks based on claims contradicted by her own agencies' data.", articles: [], lastSeen: "" },
+    "local_das": { name: "Various DAs", note: "Pattern of blaming reform for prosecutorial decisions.", articles: [], lastSeen: "" },
+    "eric_adams": { name: "Mayor Adams", note: "Gun Violence Prevention Plan falsely connected pretrial reforms to gun violence.", articles: [], lastSeen: "" }
+  },
+  voice: {
+    tone: "Direct and data-forward. Confident but not combative. Lead with facts, not emotion. Center the human impact of mass incarceration.",
+    avoid: "Avoid: hedge words ('perhaps', 'maybe'), apologetic framing, both-sides-ing when the data is clear, dehumanizing language about incarcerated people.",
+    terminology: "Use: 'people who are incarcerated' not 'inmates/criminals'. 'Cash bail' not just 'bail'. 'Pretrial detention' not 'held'. 'Communities of color' not 'minorities'.",
+    signoff: "justicenotfear.org",
+    trainingDocs: []
+  },
+  feedback: []
+};
+
+function loadKB() {
+  try { const s = localStorage.getItem("jnf_kb_v5"); if (s) return JSON.parse(s); } catch(e) {}
+  return JSON.parse(JSON.stringify(DEFAULT_KB));
+}
+function saveKB(kb) {
+  try { localStorage.setItem("jnf_kb_v5", JSON.stringify(kb)); } catch(e) {}
+}
+
+// Utility: capitalize first letter of a string
+function cap(s) { return s && s.length > 0 ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+
+// ============================================================
+// ARTICLE-SPECIFIC ANALYSIS ENGINE v3
+// Stance-aware deep analysis: distinguishes pro-reform allies
+// from anti-reform adversaries. Extracts attributed claims,
+// links them to specific speakers, and classifies directionality
+// so that outputs target the actual misinformation — not the
+// defenders of reform who appear in the same article.
+// ============================================================
+
+function splitSentences(text) {
+  return text
+    .replace(/([.!?])\s+(?=[A-Z"\u201C])/g, "$1|||")
+    .replace(/([.!?])$/g, "$1|||")
+    .split("|||")
+    .map(function(s) { return s.trim(); })
+    .filter(function(s) { return s.length > 5; });
+}
+
+function extractQuotedText(text) {
+  var quotes = [];
+  var rxDouble = /"([^"]+)"/g;
+  var rxSmart = /\u201C([^\u201D]+)\u201D/g;
+  var rxSingle = /\u2018([^\u2019]+)\u2019/g;
+  var m;
+  while ((m = rxDouble.exec(text)) !== null) quotes.push(m[1].trim());
+  while ((m = rxSmart.exec(text)) !== null) quotes.push(m[1].trim());
+  while ((m = rxSingle.exec(text)) !== null) quotes.push(m[1].trim());
+  return quotes;
+}
+
+function extractNamedEntities(text) {
+  var people = [];
+  var orgs = [];
+  var titleRx = /(?:Commissioner|Gov(?:ernor)?\.?|Mayor|Sen(?:ator)?\.?|Rep(?:resentative)?\.?|Assemblymember|Assemblywoman|Assemblyman|Judge|Justice|Chief|Dir(?:ector)?\.?|Prof(?:essor)?\.?|Dr\.?|DA|District Attorney|Attorney General|President|Secretary|Officer|Det(?:ective)?\.?|Congresswoman|Congressman)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/g;
+  var m;
+  while ((m = titleRx.exec(text)) !== null) {
+    people.push({ name: m[0].trim(), role: m[0].split(/\s+/)[0] });
+  }
+  var orgPatterns = [
+    /(?:the\s+)?(?:Manhattan\s+Institute|Brennan\s+Center|Vera\s+Institute|Data\s+Collaborative\s+for\s+Justice|John\s+Jay\s+College|City\s+Journal|RAND\s+Corporation|Heritage\s+Foundation|Cato\s+Institute|Urban\s+Institute)/gi,
+    /(?:the\s+)?(?:NYPD|NYCLU|ACLU|PBA|SBA|DCBA|DOC|OCA|DHS|GOP|Republican)/gi,
+    /(?:the\s+)?(?:New\s+York\s+Post|Daily\s+News|Wall\s+Street\s+Journal|New\s+York\s+Times|Associated\s+Press|Fox\s+News|NY1|Gothamist|The\s+City|Politico|CBS6)/gi,
+    /(?:the\s+)?(?:Police\s+(?:Benevolent\s+)?(?:Association|Union|Department))/gi,
+    /(?:the\s+)?(?:District\s+Attorney'?s?\s+(?:Office|Association))/gi,
+  ];
+  orgPatterns.forEach(function(rx) {
+    while ((m = rx.exec(text)) !== null) orgs.push(m[0].trim().replace(/^the\s+/i, ""));
+  });
+  var nameRx = /(?:by|from|according\s+to|author|wrote|said|says|told|\u2014|,)\s+([A-Z][a-z]+\s+(?:[A-Z]\.?\s+)?[A-Z][a-z]+)/g;
+  while ((m = nameRx.exec(text)) !== null) {
+    var candidate = m[1].trim();
+    if (!people.some(function(p) { return p.name.includes(candidate); })) {
+      people.push({ name: candidate, role: "mentioned" });
+    }
+  }
+  return { people: people, orgs: orgs };
+}
+
+// ============================================================
+// TITLE LOOKUP — enriches raw names with proper titles
+// Scans article for Title + Name patterns, builds a map from
+// last name → { firstName, lastName, title, fullIntro }.
+// Works for any article, any person.
+// ============================================================
+function buildTitleLookup(text) {
+  var lookup = {}; // keyed by lowercase last name
+  var m;
+
+  // Formal titles: "Governor Kathy Hochul", "Rep. Elise Stefanik", etc.
+  var formalRx = /(Commissioner|Gov(?:ernor)?\.?|Mayor|Sen(?:ator)?\.?|Rep(?:resentative)?\.?|Assemblymember|Assemblywoman|Assemblyman|Judge|Justice|Chief|Dir(?:ector)?\.?|Prof(?:essor)?\.?|Dr\.?|DA|District\s+Attorney|Attorney\s+General|President|Secretary|Officer|Det(?:ective)?\.?|Congresswoman|Congressman|U\.?S\.?\s+(?:Rep(?:resentative)?\.?|Sen(?:ator)?\.?))\s+([A-Z][a-z]+)\s+([A-Z][a-z]+)/g;
+  while ((m = formalRx.exec(text)) !== null) {
+    var title = m[1].trim();
+    var first = m[2].trim();
+    var last = m[3].trim();
+    var key = last.toLowerCase();
+    // Normalize abbreviated titles
+    var normalizedTitle = title
+      .replace(/^Gov\.?$/i, "Governor")
+      .replace(/^Sen\.?$/i, "Senator")
+      .replace(/^Rep\.?$/i, "Rep.")
+      .replace(/^Det\.?$/i, "Detective")
+      .replace(/^Dir\.?$/i, "Director")
+      .replace(/^Prof\.?$/i, "Professor");
+    if (!lookup[key] || normalizedTitle.length > (lookup[key].title || "").length) {
+      lookup[key] = { firstName: first, lastName: last, title: normalizedTitle, fullIntro: normalizedTitle + " " + first + " " + last };
+    }
+  }
+
+  // Also catch "Title LastName" without first name: "Governor Hochul"
+  var shortRx = /(Commissioner|Gov(?:ernor)?\.?|Mayor|Sen(?:ator)?\.?|Rep(?:resentative)?\.?|Assemblymember|Assemblywoman|Assemblyman|Judge|Justice|Congresswoman|Congressman)\s+([A-Z][a-z]+)(?!\s+[A-Z])/g;
+  while ((m = shortRx.exec(text)) !== null) {
+    var t2 = m[1].trim().replace(/^Gov\.?$/i, "Governor").replace(/^Sen\.?$/i, "Senator").replace(/^Rep\.?$/i, "Rep.");
+    var ln = m[2].trim();
+    var k = ln.toLowerCase();
+    if (!lookup[k]) {
+      lookup[k] = { firstName: null, lastName: ln, title: t2, fullIntro: t2 + " " + ln };
+    }
+  }
+
+  // Catch role descriptions: "Elise Stefanik, who is also making it a federal issue"
+  // or "Bruce Blakeman, [county exec / candidate]"
+  // Also: "Republican Assemblymember Mary Beth Walsh, a Family Court attorney"
+  var roleRx = /([A-Z][a-z]+)\s+([A-Z][a-z]+),\s+(?:a\s+|the\s+|who\s+)([^,.]{5,60})/g;
+  while ((m = roleRx.exec(text)) !== null) {
+    var rKey = m[2].trim().toLowerCase();
+    if (lookup[rKey] && !lookup[rKey].roleDesc) {
+      lookup[rKey].roleDesc = m[3].trim();
+    }
+  }
+
+  // Detect "U.S. Representative" or "Congresswoman" from context near a name
+  // e.g. "Elise Stefanik has introduced the Ending Cashless Bail..."
+  // If Stefanik appears with "Congress" or "House" or "introduced...Act" nearby
+  Object.keys(lookup).forEach(function(k) {
+    var entry = lookup[k];
+    var nameRx = new RegExp(entry.lastName + ".{0,100}(?:Congress|House|Senate|introduced|legislation|bill|Act\\b|federal)", "i");
+    var contextRx = new RegExp("(?:Congress|House|Senate|Representative|Senator).{0,60}" + entry.lastName, "i");
+    if (entry.title === "Rep." && (nameRx.test(text) || contextRx.test(text))) {
+      // Upgrade to more descriptive title
+      if (/Congresswoman/i.test(text) && new RegExp("Congresswoman\\s+" + entry.lastName, "i").test(text)) {
+        entry.title = "Congresswoman";
+        entry.fullIntro = "Congresswoman " + (entry.firstName ? entry.firstName + " " : "") + entry.lastName;
+      } else if (/Congressman/i.test(text) && new RegExp("Congressman\\s+" + entry.lastName, "i").test(text)) {
+        entry.title = "Congressman";
+        entry.fullIntro = "Congressman " + (entry.firstName ? entry.firstName + " " : "") + entry.lastName;
+      } else {
+        entry.title = "U.S. Rep.";
+        entry.fullIntro = "U.S. Rep. " + (entry.firstName ? entry.firstName + " " : "") + entry.lastName;
+      }
+    }
+  });
+
+  return lookup;
+}
+
+// Format a speaker name: full title + name on first mention, title + last name after
+// Usage: var fmt = makeSpeakerFormatter(titleLookup);
+//        fmt("Stefanik") => "U.S. Rep. Elise Stefanik" (first time)
+//        fmt("Stefanik") => "Rep. Stefanik" (subsequent)
+function makeSpeakerFormatter(lookup) {
+  var mentioned = {};
+  return function(rawName) {
+    if (!rawName) return "critics of reform";
+    // Try to find the person in lookup by last name
+    var words = rawName.trim().split(/\s+/);
+    var lastName = words[words.length - 1].toLowerCase();
+    // Also try matching with all words in case rawName is "Elise Stefanik"
+    var entry = lookup[lastName];
+    // If rawName already has a title (e.g., "Governor Kathy Hochul"), parse it
+    if (!entry) {
+      // Try each word as a potential last name
+      for (var i = 0; i < words.length; i++) {
+        var tryKey = words[i].toLowerCase();
+        if (lookup[tryKey]) { entry = lookup[tryKey]; lastName = tryKey; break; }
+      }
+    }
+    if (!entry) return rawName; // No title info found, return as-is
+
+    var key = lastName;
+    if (!mentioned[key]) {
+      mentioned[key] = true;
+      return entry.fullIntro; // First mention: "U.S. Rep. Elise Stefanik"
+    }
+    // Subsequent: "Rep. Stefanik" (shorter title + last name)
+    var shortTitle = entry.title
+      .replace("Governor", "Gov.")
+      .replace("Senator", "Sen.")
+      .replace("Congresswoman", "Rep.")
+      .replace("Congressman", "Rep.")
+      .replace("Commissioner", "Comm.")
+      .replace("Assemblymember", "Asm.")
+      .replace("U.S. Rep.", "Rep.");
+    return shortTitle + " " + entry.lastName;
+  };
+}
+
+// ============================================================
+// STANCE DETECTION — is a claim attacking or defending reform?
+// ============================================================
+var ANTI_REFORM_SIGNALS = /(?:fail|unleash|embolden|endanger|crime\s+wave|less\s+safe|not\s+safe|unsafe|harm|danger|threat|crisis|catastroph|disaster|worst|broken|get\s+rid|roll\s*back|repeal|stricter|tougher|cashless\s+bail|ban\s+cashless|end\s+cashless|caused?\s+(?:murder|assault|rape|crime|violence)|violent\s+criminal|put\s+.{0,20}(?:harm|risk|danger)|war\s+on|side\s+with\s+criminal|won't\s+work|hasn't\s+work|isn't\s+work|can't\s+work|making\s+every\s+community|making\s+.{0,15}less\s+safe|tying\s+.{0,10}hands|hands\s+behind|49\s+other\s+states|only\s+state)/i;
+
+var PRO_REFORM_SIGNALS = /(?:reform\s+is\s+working|bail\s+reform\s+(?:has\s+)?work|data\s+shows|decrease|declined|dropped|improved|reduced|reduction|lower|not\s+commit|not\s+rearrested|no\s+recidiv|working\s+on\s+the\s+people|investment|resources|supervision|treatment|mentorship|strongly\s+against\s+dangerous|negative\s+repercussions|racial\s+term)/i;
+
+var RESEARCH_SIGNALS = /(?:our\s+findings|we\s+(?:found|still\s+found)|the\s+(?:data|study|report|findings)\s+(?:show|found|indicate)|significant\s+recidivism|counteract|depend\s+on\s+what\s+type|menu\s+of\s+options|high[\s-]risk\s+individuals|low[\s-]risk\s+individuals)/i;
+
+function classifyStance(whatText) {
+  var anti = 0, pro = 0, research = 0;
+  if (ANTI_REFORM_SIGNALS.test(whatText)) anti += 2;
+  if (PRO_REFORM_SIGNALS.test(whatText)) pro += 2;
+  if (RESEARCH_SIGNALS.test(whatText)) research += 2;
+  // Additional weighted signals
+  if (/(?:embold|unleash|crime\s+wave|caused?\s+murder)/i.test(whatText)) anti += 3;
+  if (/(?:get\s+rid|ban\s+cashless|end\s+cashless|roll\s*back)/i.test(whatText)) anti += 3;
+  if (/(?:fail\w+\s+(?:bail|reform))/i.test(whatText)) anti += 2;
+  if (/(?:work(?:ing|s|ed)?|success|progress|decrease|reduction|improvement)/i.test(whatText)) pro += 1;
+  if (/(?:recidivism\s+(?:increase|reduction)|sample|subset|findings|previous\s+findings)/i.test(whatText)) research += 2;
+  if (anti > pro && anti > research) return "anti-reform";
+  if (pro > anti && pro > research) return "pro-reform";
+  if (research >= 2) return "research";
+  if (anti > 0) return "anti-reform";
+  if (pro > 0) return "pro-reform";
+  return "neutral";
+}
+
+// ============================================================
+// CONTEXT-WINDOW SPEAKER TRACKING
+// For each sentence, determine who is "currently speaking" by
+// looking at recent attribution verbs and quote blocks.
+// ============================================================
+function buildSpeakerMap(sentences, fullText) {
+  var map = []; // same length as sentences: who is speaking/attributed in each
+  var currentSpeaker = null;
+  var speakerStickiness = 0; // how many sentences the current speaker persists
+
+  sentences.forEach(function(sent, idx) {
+    var speaker = null;
+    // Direct attribution in this sentence
+    var attrMatch = sent.match(/([A-Z][a-zA-Z.'\s]{2,30}?)\s+(?:wrote|said|says|claimed|claims|argued|argues|called|calls|declared|testified|stated|proposed|warned|warns|blames?|contends?|maintains?|asserts?|insisted|insists|told|explained|added|noted|emphasized)\s/);
+    if (attrMatch) {
+      var who = attrMatch[1].trim();
+      if (!/^(The|This|That|These|Those|But|And|Or|If|When|While|After|Before|Since|Under|However|Meanwhile|Instead|Rather|Although|Though|Yet|Still|Also|Even|Just|Only|More|Most|Much|Many|Some|Such|Both|Each|Every|Other|Another|Any|All|No|Not|New\s+York|United\s+States|Republicans?|Democrats?|Those\s+members)$/i.test(who)) {
+        speaker = who;
+        currentSpeaker = who;
+        speakerStickiness = 3;
+      }
+    }
+    // Check for "Name:" dialogue format (like interview transcripts)
+    var dialogMatch = sent.match(/^(?:CBS6|Assemblymember|Governor|Senator|Rep\.?)\s*:?\s*(.*)/i) ||
+                      sent.match(/^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s*:\s*["\u201C]?(.*)/);
+    if (dialogMatch) {
+      speaker = dialogMatch[1] ? dialogMatch[1].trim() : currentSpeaker;
+    }
+    // Inside a quote block — attribute to current speaker
+    if (!speaker && currentSpeaker && speakerStickiness > 0) {
+      // Check if this sentence is inside quotes or continues a quote
+      var priorText = fullText.substring(0, fullText.indexOf(sent));
+      var openQuotes = (priorText.match(/["\u201C]/g) || []).length;
+      var closeQuotes = (priorText.match(/["\u201D]/g) || []).length;
+      if (openQuotes > closeQuotes) {
+        speaker = currentSpeaker;
+      } else {
+        speakerStickiness--;
+        if (speakerStickiness > 0) speaker = currentSpeaker;
+      }
+    }
+    map.push(speaker);
+  });
+  return map;
+}
+
+function analyzeArticle(text, kb) {
+  var st = kb.facts.stats;
+  var input = text.trim();
+  var t = input.toLowerCase();
+  var sentences = splitSentences(input);
+  var quotes = extractQuotedText(input);
+  var entities = extractNamedEntities(input);
+  var speakerMap = buildSpeakerMap(sentences, input);
+  var titleLookup = buildTitleLookup(input);
+
+  var analysis = {
+    specificClaims: [],
+    whoSaidWhat: [],     // ALL attributions
+    adversaryClaims: [], // Only anti-reform claims — used by outputs
+    allyClaims: [],      // Pro-reform claims — used as supporting evidence
+    researchClaims: [],  // Neutral/research claims
+    namedActors: [],     // Only adversary actors
+    allActors: [],       // All actors with stance tags
+    overallPatterns: [],
+    titleLookup: titleLookup,
+    entities: entities,
+    quotes: quotes,
+  };
+
+  // ========================================================
+  // 1. WHO said WHAT — with STANCE classification
+  // ========================================================
+  var attrVerbs = "wrote|said|says|claimed|claims|argued|argues|called|calls|declared|testified|stated|proposed|proposes|warned|warns|blames?|blamed|contends?|contended|maintains?|maintained|asserts?|asserted|suggests?|suggested|noted|notes|found|finds|concluded|concludes|reported|reports|acknowledged|acknowledges|emphasized|emphasizes|insisted|insists|pointed\\s+out|complains?|complained|characterized|describes?|described|told|explained|added";
+  var rxAttrDirect = new RegExp("([A-Z][a-zA-Z.'\\s]{2,30}?)\\s+(" + attrVerbs + ")\\s+(?:that\\s+)?(.+?)(?:\\.|$)", "gm");
+  var m;
+  while ((m = rxAttrDirect.exec(input)) !== null) {
+    var who = m[1].trim();
+    if (/^(The|This|That|These|Those|But|And|Or|If|When|While|After|Before|Since|Under|However|Meanwhile|Instead|Rather|Although|Though|Yet|Still|Also|Even|Just|Only|More|Most|Much|Many|Some|Such|Both|Each|Every|Other|Another|Any|All|No|Not|New\s+York|United\s+States|Republicans?|Democrats?|Those\s+members|Bail\s+laws)$/i.test(who)) continue;
+    if (who.length < 3 || who.split(/\s+/).length > 5) continue;
+    var stance = classifyStance(m[3]);
+    analysis.whoSaidWhat.push({ who: who, verb: m[2].trim(), what: m[3].trim(), full: m[0].trim(), stance: stance });
+  }
+
+  // Pattern B: "According to [source], [claim]"
+  var rxAccording = /[Aa]ccording\s+to\s+([^,]+?),\s+(.+?)(?:\.|$)/gm;
+  while ((m = rxAccording.exec(input)) !== null) {
+    analysis.whoSaidWhat.push({ who: m[1].trim(), verb: "according to", what: m[2].trim(), full: m[0].trim(), stance: classifyStance(m[2]) });
+  }
+
+  // Pattern C: study/report found that...
+  var rxStudy = /(?:(?:a|the|their|its|one|each|this)\s+)?(?:study|report|analysis|data|research|findings?|paper|review|investigation|survey|brief|article)\s+(?:by\s+([^,]+?)\s+)?(?:found|showed|shows|revealed|reveals|concluded|concludes|indicated|indicates|demonstrated|suggests?|determined|established|confirmed|identified|estimated|projected|predicted)\s+(?:that\s+)?(.+?)(?:\.|$)/gim;
+  while ((m = rxStudy.exec(input)) !== null) {
+    var source = m[1] ? m[1].trim() : null;
+    if (source) {
+      analysis.whoSaidWhat.push({ who: source, verb: "study found", what: m[2].trim(), full: m[0].trim(), stance: "research" });
+    }
+    // Skip unnamed study references — they produce nebulous "the cited study" speakers
+  }
+
+  // Pattern D: "[quote]," said Name
+  var rxQuoteAfter = /["\u201C]([^"\u201D]{10,})["\u201D],?\s*(?:said|wrote|says|according to|added|explained|noted|argued|told)\s+([A-Z][a-zA-Z.\s]+?)(?:\.|,|$)/gm;
+  while ((m = rxQuoteAfter.exec(input)) !== null) {
+    analysis.whoSaidWhat.push({ who: m[2].trim(), verb: "said", what: m[1].trim(), full: m[0].trim(), stance: classifyStance(m[1]) });
+  }
+
+  // Pattern E: Name's analysis shows that...
+  var rxPoss = /([A-Z][a-zA-Z.\s]+?)'s\s+(?:analysis|data|report|study|research|findings|statistics|numbers|figures|conclusion|argument|position|claim|response|statement)\s+(?:show|indicate|suggest|reveal|demonstrate|confirm|argue|claim|contend|maintain|state|find|found|prove|highlight|point|document)s?\s+(?:that\s+)?(.+?)(?:\.|$)/gm;
+  while ((m = rxPoss.exec(input)) !== null) {
+    analysis.whoSaidWhat.push({ who: m[1].trim(), verb: "argues", what: m[2].trim(), full: m[0].trim(), stance: classifyStance(m[2]) });
+  }
+
+  // Pattern F: "Name, [role/title], told [outlet]" or extended quote blocks
+  // Captures Stefanik-style statement blocks: "Name said in a statement..."
+  var rxStatement = /([A-Z][a-zA-Z.\s]{2,30}?)\s+said\s+in\s+a\s+statement[^.]*?["\u201C]([^"\u201D]{15,})["\u201D]/gm;
+  while ((m = rxStatement.exec(input)) !== null) {
+    analysis.whoSaidWhat.push({ who: m[1].trim(), verb: "said in a statement", what: m[2].trim(), full: m[0].trim(), stance: classifyStance(m[2]) });
+  }
+
+  // Pattern G: Name + "told" + outlet — look for quote in surrounding context
+  var rxTold = /([A-Z][a-zA-Z.'\s]{2,30}?)\s+told\s+([A-Z][A-Za-z0-9\s]+?)(?:\s+(?:on|in|at|following|after|during)\s+[^.]*?)?[.]\s*["\u201C]([^"\u201D]{10,})["\u201D]/gm;
+  while ((m = rxTold.exec(input)) !== null) {
+    analysis.whoSaidWhat.push({ who: m[1].trim(), verb: "told " + m[2].trim(), what: m[3].trim(), full: m[0].trim(), stance: classifyStance(m[3]) });
+  }
+
+  // Pattern H: "the [organization/group] says/claims" — lowercase "the" + org name + verb
+  var rxOrgAttr = new RegExp("(?:the|a)\\s+(police\\s+union|police\\s+department|police\\s+commissioner|prosecutor'?s?\\s+office|district\\s+attorney|D\\.?A\\.?|sheriff'?s?\\s+(?:office|department)|mayor'?s?\\s+office|city\\s+council|governor'?s?\\s+office|state\\s+senate|state\\s+assembly|department\\s+of\\s+correction|corrections\\s+(?:department|union)|PBA|SBA|NYPD|police\\s+benevolent|sergeants?\\s+(?:benevolent|union)|officers?\\s+union|editorial\\s+board|op[- ]?ed|report|study\\s+by\\s+[^,]+|Manhattan\\s+Institute|Heritage\\s+Foundation|Fraternal\\s+Order|bail\\s+bond\\s*(?:industry|lobby|companies|association)|Republican\\s+(?:party|caucus|conference|committee|leaders?)|GOP\\s+(?:caucus|members?|leaders?)|Democratic\\s+(?:party|caucus)|county\\s+executive|town\\s+(?:supervisor|board))\\s+(" + attrVerbs + ")\\s+(?:that\\s+)?(.+?)(?:\\.|$)", "gim");
+  while ((m = rxOrgAttr.exec(input)) !== null) {
+    var orgName = "the " + m[1].trim();
+    var orgStance = classifyStance(m[3]);
+    analysis.whoSaidWhat.push({ who: cap(orgName), verb: m[2].trim(), what: m[3].trim(), full: m[0].trim(), stance: orgStance });
+  }
+
+  // De-duplicate AND filter out generic non-person attributions
+  var seen = new Set();
+  var GENERIC_SPEAKERS = /^(the cited study|the study|the report|the data|the analysis|the research|the findings|a study|a report|one study|their study|this study|the article|the paper|the review|the investigation|the survey|the brief)$/i;
+  analysis.whoSaidWhat = analysis.whoSaidWhat.filter(function(w) {
+    // Remove generic/nebulous speaker names that aren't real people or organizations
+    if (GENERIC_SPEAKERS.test(w.who.trim())) return false;
+    var key = (w.who + "|" + w.what.substring(0, 40)).toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  // Split into adversary vs ally vs research
+  analysis.adversaryClaims = analysis.whoSaidWhat.filter(function(w) { return w.stance === "anti-reform"; });
+  analysis.allyClaims = analysis.whoSaidWhat.filter(function(w) { return w.stance === "pro-reform"; });
+  analysis.researchClaims = analysis.whoSaidWhat.filter(function(w) { return w.stance === "research" || w.stance === "neutral"; });
+
+  // ========================================================
+  // 2. CLAIM EXTRACTION — with speaker attribution
+  // ========================================================
+  var assertions = [];
+  var claimSeen = new Set();
+
+  function addClaim(claim, rebuttal, type, speaker) {
+    var key = type + "|" + claim.substring(0, 50).toLowerCase();
+    if (claimSeen.has(key)) return;
+    claimSeen.add(key);
+    assertions.push({ claim: cap(claim.trim()), rebuttal: cap(rebuttal.trim()), type: type, speaker: speaker || null });
+  }
+
+  // Find the nearest speaker for a sentence index
+  function speakerFor(sentIdx) {
+    if (speakerMap[sentIdx]) return speakerMap[sentIdx];
+    // Look backwards up to 3 sentences for a speaker
+    for (var i = sentIdx - 1; i >= Math.max(0, sentIdx - 3); i--) {
+      if (speakerMap[i]) return speakerMap[i];
+    }
+    return null;
+  }
+
+  sentences.forEach(function(sent, sentIdx) {
+    var s = sent.toLowerCase();
+    var speaker = speakerFor(sentIdx);
+
+    // --- Determine if this sentence is from a pro-reform voice ---
+    // Skip extracting "claims to rebut" from pro-reform speakers and researchers
+    var sentStance = classifyStance(sent);
+    var isProReform = sentStance === "pro-reform";
+    var isResearch = sentStance === "research";
+    // Additional check: is the speaker a known pro-reform voice?
+    if (speaker && /(?:Romero|Hochul|Governor\s+(?:Kathy\s+)?Hochul|Assemblymember\s+(?:Gabriella\s+)?Romero|Democratic)/i.test(speaker)) {
+      isProReform = true;
+    }
+    // Research voices: John Jay, DCJ researchers
+    if (speaker && /(?:Ropac|Ren[eé]|John\s+Jay|Data\s+Collaborative|Senior\s+Research)/i.test(speaker)) {
+      isResearch = true;
+    }
+
+    // --- CAUSAL CLAIMS: reform caused/increased/led to crime ---
+    if (!isProReform && !isResearch &&
+        /(?:bail|reform)\s+(?:has\s+)?(?:caus|lead|led|driv|driven|fuel|result|increas|creat|made|mak|contribut|embolden|enabl|produc|spawn|trigger)/i.test(sent) &&
+        /(?:crime|rearrest|recidiv|offend|danger|violenc|unsafe|risk|harm|murder|assault|rape|wave)/i.test(sent)) {
+      var extracted = sent.match(/(?:bail\s+reform|the\s+reform|the\s+law|cashless\s+bail)\s+(?:has\s+)?(.{10,120}?)(?:\.|,|;|$)/i);
+      addClaim(
+        extracted ? extracted[0].replace(/[.,;]$/, "").trim() : "bail reform has increased crime",
+        "This causal claim is contradicted by the most comprehensive data available. The Data Collaborative for Justice at John Jay College found rearrest rates in NYC decreased " + st[2].s + " after reform. Felony rearrests decreased " + st[3].s + ". Violent felony rearrests decreased " + st[4].s + ". Correlation between reform timing and national crime trends is not causation — the same trends occurred in states without bail reform.",
+        "Causal claim", speaker
+      );
+    }
+
+    // --- "FAILED REFORM" language ---
+    if (!isProReform && /fail\w*\s+(?:bail\s+)?reform/i.test(sent)) {
+      var failMatch = sent.match(/(fail\w+\s+(?:bail\s+)?reform\s+.{5,80}?)(?:\.|,|;|$)/i);
+      addClaim(
+        failMatch ? failMatch[1].trim() : "failed bail reform",
+        "Calling reform 'failed' is a political conclusion, not a data-driven one. The most comprehensive study by John Jay College found rearrests decreased " + st[2].s + " overall, " + st[3].s + " for felonies, " + st[4].s + " for violent felonies. Court appearances improved. A policy that reduces both incarceration and rearrests is not 'failed' by any evidence-based measure.",
+        "Labeling as failed", speaker
+      );
+    }
+
+    // --- "LESS SAFE" / "MAKING COMMUNITIES LESS SAFE" ---
+    if (!isProReform &&
+        /(?:less\s+safe|not\s+safe|unsafe|making\s+.{0,20}(?:less\s+safe|unsafe)|endanger|jeopardiz|put\s+.{0,20}(?:harm|risk|danger))/i.test(sent)) {
+      var safeMatch = sent.match(/((?:making|made)\s+.{0,30}(?:less\s+safe|unsafe)|(?:put|putting)\s+.{0,30}(?:harm|risk|danger))/i);
+      addClaim(
+        safeMatch ? safeMatch[1].trim() : "reform is making communities less safe",
+        "Public safety data contradicts this. Since reform: rearrests decreased " + st[2].s + " overall, " + st[3].s + " for felonies, " + st[4].s + " for violent felonies. Court appearances improved. National crime trends affected states with and without reform equally. The 'less safe' narrative is not supported by any peer-reviewed study — it's a political talking point.",
+        "Safety crisis framing", speaker
+      );
+    }
+
+    // --- STATISTICAL CLAIMS: cherry-picked numbers (only from anti-reform context) ---
+    if (!isProReform && !isResearch &&
+        /(?:increas|ris|rose|spike|surge|jump|climb|high|more|double|triple)\w*\s+(?:in\s+)?(?:\d|percent|%|rate|number|level|amount)/i.test(sent) &&
+        /(?:crime|arrest|rearrest|recidiv|offend|felon|violent|bail|reform)/i.test(sent)) {
+      var numMatch = sent.match(/(\d+[\d,.]*\s*%?)/);
+      var contextMatch = sent.match(/((?:increas|ris|rose|spike|surge|jump)\w*\s+.{5,60}?)(?:\.|,|;|$)/i);
+      addClaim(
+        contextMatch ? contextMatch[1].trim() : (numMatch ? "a " + numMatch[1] + " increase cited in the article" : "claimed statistical increase"),
+        "This statistic requires context. Overall rearrest rates decreased " + st[2].s + " in NYC after reform. Studies that show increases often focus on narrow subgroups or short time windows while ignoring the systemic improvement. The most comprehensive longitudinal data from John Jay College shows reform reduced rearrests across every category. " + st[0].s + " of all released pretrial are not rearrested.",
+        "Cherry-picked statistic", speaker
+      );
+    }
+
+    // --- SCOPE CONFUSION: conflating reform with violent crime ---
+    if (!isProReform &&
+        ((/violent\s+(?:crime|felon|offend|criminal|assault|murder|shoot|robb|rape|gun)/i.test(sent) || /(?:murder|shooting|assault|robbery|rape)\w*\s/i.test(sent)) &&
+        /(?:bail|reform|release|freed|let\s|cashless)/i.test(sent))) {
+      addClaim(
+        "linking violent crime to bail reform",
+        "Bail reform only applied to misdemeanors and non-violent felonies. Violent felonies were never affected by the law. Judges always had — and still have — full discretion to set bail or remand for violent charges. Stefanik's claim that reform 'caused murders, assaults, rapes' conflates crimes the law never touched with a policy about misdemeanors. " + st[1].s + " of people released under reform are not rearrested for violent felonies.",
+        "Scope confusion", speaker
+      );
+    }
+
+    // --- REVOLVING DOOR / REPEAT OFFENDER framing ---
+    if (/revolving\s*door|repeat\s*offend|serial\s*offend|career\s*criminal|back\s+on\s+the\s+street|released?\s+again|in\s+and\s+out/i.test(sent)) {
+      var revolveMatch = sent.match(/(revolving\s*door|repeat\s*offend\w*|serial\s*offend\w*|career\s*criminal|back\s+on\s+the\s+street|released?\s+again|in\s+and\s+out)/i);
+      addClaim(
+        "the '" + (revolveMatch ? revolveMatch[1] : "revolving door") + "' framing",
+        "This framing cherry-picks extreme cases to paint a misleading picture of an entire system. The systemic data: " + st[0].s + " of all people released pretrial are NOT rearrested. " + st[1].s + " are not rearrested for violent felonies. Using individual anecdotes to override data covering hundreds of thousands of cases is a documented misinformation pattern.",
+        "Anecdote over data", speaker
+      );
+    }
+    if (/arrested\s+(\d+)\s+times/i.test(sent)) {
+      var num = sent.match(/arrested\s+(\d+)\s+times/i)[1];
+      addClaim(
+        "a person arrested " + num + " times",
+        "Using one person arrested " + num + " times to indict a system affecting hundreds of thousands is a textbook anecdote-over-data tactic. " + st[0].s + " of all people released pretrial are not rearrested. " + st[1].s + " are not rearrested for violent felonies. One case — no matter how dramatic — cannot override systemic data.",
+        "Anecdote over data", speaker
+      );
+    }
+
+    // --- JUDICIAL DISCRETION / DANGEROUSNESS STANDARD ---
+    if (/(?:judge|judicial)\w*\s+(?:can'?t|cannot|unable|not\s+allow|prohibit|prevent|restrict|bar|ties?|hands\s+tied|hands\s+are\s+tied|powerless|handcuff|tying|behind\s+their\s+backs)/i.test(sent) ||
+        /(?:consider|weigh)\s+(?:public\s+safety|danger\w*|risk|threat)/i.test(sent) ||
+        /dangerous\w*\s+standard|least\s+restrictive/i.test(sent) ||
+        /(?:prohibit|prevent|bar)\w*\s+(?:judge|court)\w*\s+from\s+consider/i.test(sent) ||
+        /(?:49|forty[\s-]nine)\s+other\s+states/i.test(sent) ||
+        /only\s+state\s+(?:that\s+)?(?:doesn'?t|does\s+not)/i.test(sent)) {
+      addClaim(
+        speaker && /walsh/i.test(speaker) ? "judges need dangerousness consideration, as in 49 other states" :
+          "judges cannot consider public safety or dangerousness",
+        "Judges retain full discretion to set bail or remand for all violent felonies — that was never changed by reform. The '49 other states' framing is misleading: many states' dangerousness standards have been documented to disproportionately affect Black and Brown defendants. Studies spanning decades show that when judges consider 'dangerousness,' racial bias dramatically increases pretrial detention of people of color. For non-violent cases, the 'least restrictive means' standard reflects the constitutional presumption of innocence.",
+        "Judicial discretion / dangerousness", speaker
+      );
+    }
+
+    // --- ROLLBACK / REPEAL / "GET RID OF" / LEGISLATIVE BAN demands ---
+    if (!isProReform &&
+        (/(?:roll\s*back|repeal|revers|undo|get\s+rid\s+of|reform\s+the\s+reform|end\s+cashless|ban\s+cashless|ending\s+cashless|must\s+change|need\w*\s+to\s+change|should\s+(?:be\s+)?(?:changed|repealed|reversed|modified|amended|fixed|reformed)|tougher|stricter|stronger)/i.test(sent) &&
+        /(?:law|reform|bail|standard|cashless)/i.test(sent))) {
+      var rollbackMatch = sent.match(/((?:get\s+rid\s+of|end(?:ing)?\s+cashless|ban\s+cashless|roll\s*back|repeal)\s+.{0,40}?(?:bail|reform|law))/i);
+      addClaim(
+        rollbackMatch ? rollbackMatch[1].trim() : "the law should be rolled back or made stricter",
+        "Rolling back reform means returning to a system where freedom depended on wealth, not risk. Before reform, " + st[6].s + " of people jailed pretrial in NYC were non-white. Taxpayers spent " + st[7].s + " per person per year at Rikers to detain people who were legally presumed innocent. Reform is working — rearrests are down " + st[2].s + ", court appearances improved. What exactly would a rollback achieve, other than re-incarcerating poor and non-white New Yorkers?",
+        "Rollback demand", speaker
+      );
+    }
+
+    // --- FEDERAL OVERREACH / using federal power to override state reform ---
+    if (/(?:federal\s+(?:funds?|bill|law|act|legislation)|congress\s+(?:will|has|should)|come\s+over\s+the\s+top|prohibit\s+.{0,20}federal\s+funds)/i.test(sent) &&
+        /(?:bail|reform|cashless|municipalities)/i.test(sent)) {
+      addClaim(
+        speaker ? speaker + " proposes using federal power to override state bail reform" : "using federal legislation to ban bail reform",
+        "Using federal funding threats to force states to reverse bail reform is an extraordinary overreach. Bail policy has historically been a state matter. This approach would punish municipalities for adopting evidence-based policies that reduce incarceration without increasing crime. It prioritizes political posturing over data: rearrests decreased " + st[2].s + " in NYC after reform.",
+        "Federal overreach", speaker
+      );
+    }
+
+    // --- "SIDING WITH CRIMINALS" framing ---
+    if (!isProReform && /(?:side\s+with\s+criminal|protect\s+criminal|favor\s+criminal|coddle|soft\s+on\s+crime|pro[\s-]criminal)/i.test(sent)) {
+      addClaim(
+        "reform defenders side with criminals over law-abiding citizens",
+        "This is a rhetorical tactic, not an argument. Bail reform protects the constitutional rights of people who are legally innocent — they have not been convicted. Before reform, tens of thousands of New Yorkers sat in jail not because they were dangerous, but because they couldn't afford bail. " + st[6].s + " of them were non-white. Defending their right to liberty before trial is defending the Constitution, not 'siding with criminals.'",
+        "Dehumanizing framing", speaker
+      );
+    }
+
+    // --- SELECTIVE CITATION / misusing research ---
+    if (!isProReform &&
+        /(?:even|own|their)\s+(?:the\s+)?(?:data|study|studies|research|findings|report|analysis)\s+(?:show|suggest|indicate|reveal|confirm|prove|acknowledge|admit|concede|find|found)/i.test(sent) &&
+        /(?:increas|worse|harm|risk|crime|danger|fail|problem)/i.test(sent)) {
+      var studyMatch = sent.match(/(?:the\s+)?([A-Z][\w\s]+?(?:study|report|analysis|data|findings|research))/i);
+      addClaim(
+        studyMatch ? studyMatch[1] + " supposedly proves reform failed" : "the cited studies prove reform failed",
+        "This is a selective reading of the research. The Data Collaborative for Justice's own comprehensive findings show rearrest rates decreased " + st[2].s + " in NYC after reform. The John Jay study found 'significant recidivism reductions' for low-risk individuals — the vast majority of affected people. Critics cite the 'high-risk' subset (~15% of cases) while ignoring the overall improvement.",
+        "Selective citation", speaker
+      );
+    }
+
+    // --- DISCOVERY REFORM ---
+    if (/discovery\s*(?:reform|burden|impossible|onerous|creating|overwhelm|requirement|mandate|rule|deadline)/i.test(sent) ||
+        /burden\s+on\s+prosecutor/i.test(sent)) {
+      addClaim(
+        "discovery reform creates an impossible burden on prosecutors",
+        "Discovery reform requires prosecutors to share evidence already in their own files — standard practice in the vast majority of US states. Before reform, NY was one of only 4 states that allowed prosecutors to withhold evidence until trial. ~98% of guilty pleas were entered without defendants ever seeing the evidence against them.",
+        "Discovery burden myth", speaker
+      );
+    }
+
+    // --- CASES DISMISSED ---
+    if (/(cases?\s+(?:dismiss|drop|thrown)|letting\s+\w+\s+walk\s+free|walk\s+free|go\s+free)/i.test(sent) &&
+        /(?:discovery|reform|bail|law)/i.test(sent)) {
+      addClaim(
+        "cases are being dismissed because of reform",
+        "If a case falls apart when the defense sees the evidence, that case was built on concealment, not evidence. Cases dismissed under transparency requirements were likely unjust prosecutions that should never have proceeded.",
+        "Due process confused with failure", speaker
+      );
+    }
+
+    // --- NY IS UNIQUE / OUTLIER framing ---
+    if (/(?:49|forty[\s-]nine)\s+other\s+states/i.test(sent) ||
+        (/(?:new\s+york|ny)\s+(?:is\s+)?(?:the\s+)?(?:only|unique|one\s+of\s+(?:the\s+)?(?:few|only)|outlier|alone)/i.test(sent) &&
+        /(?:bail|reform|pretrial|judge|danger|safety|remand|detain|consider|state)/i.test(sent))) {
+      if (!claimSeen.has("NY outlier framing|")) {
+        addClaim(
+          "New York is the only state that doesn't allow judges to consider dangerousness",
+          "The Constitution's presumption of innocence means bail exists to ensure court appearance, not to punish or preventively detain. Multiple states and the federal system have adopted similar reforms. New Jersey eliminated cash bail entirely in 2017 with bipartisan support. And critically, decades of research show that when judges consider 'dangerousness,' racial disparities in pretrial detention increase dramatically — which is exactly why New York's law was designed as it was.",
+          "NY outlier framing", speaker
+        );
+      }
+    }
+  });
+
+  // --- GLOBAL PATTERNS (article-wide, cross-sentence) ---
+  if (/reform\s+has\s+increased\s+crime/i.test(t) && !claimSeen.has("Causal claim|bail reform has increased crime")) {
+    addClaim("bail reform has increased crime",
+      "The most comprehensive research says otherwise. John Jay College's Data Collaborative for Justice found rearrests decreased " + st[2].s + " in NYC. Felony rearrests decreased " + st[3].s + ". Violent felony rearrests decreased " + st[4].s + ". No peer-reviewed study has established a causal link between New York's bail reform and increased crime.",
+      "Causal claim", null
+    );
+  }
+  if (/(?:not|hasn'?t|has\s+not)\s+(?:made|make|proven)\s+(?:\w+\s+)?(?:safe|less\s+danger)/i.test(t)) {
+    addClaim("reform has not made anyone safer",
+      "This reverses the burden of proof. The previous system was incarcerating a " + st[6].s + " non-white pretrial population at " + st[7].s + " per person per year. The question is whether reform caused harm, and the data says it didn't: rearrests decreased " + st[2].s + ".",
+      "Reversed burden of proof", null
+    );
+  }
+
+  // --- "WORST GOVERNOR" / personal attack as policy argument ---
+  if (/worst\s+governor/i.test(t)) {
+    addClaim("personal attacks on the Governor as a substitute for policy argument",
+      "Calling someone the 'Worst Governor in America' is political rhetoric, not policy analysis. The data on bail reform is independent of any governor's popularity. Rearrests decreased " + st[2].s + ". Court appearances improved. The policy stands or falls on evidence, not name-calling.",
+      "Ad hominem", null
+    );
+  }
+
+  analysis.specificClaims = assertions;
+
+  // ========================================================
+  // 3. PATTERN CLASSIFICATION
+  // ========================================================
+  var rules = [
+    { id: "wrong_case", rx: [/violent.*(crime|felon|assault|murder|shoot|rape|robbery|gun)/i, /bail\s*reform.*(released|freed|let|walked)/i, /released.*(violent|dangerous|assault|murder)/i, /(?:murder|shooting|assault|robbery)\s.*(bail|reform)/i, /caused?\s+(?:murder|assault|rape)/i] },
+    { id: "corr_caus", rx: [/crime.*(increas|ris|spike|surge|up).*(bail|reform)/i, /bail\s*reform.*(caus|lead|result|driv|embold|fuel|increas)/i, /(public\s*safety|unsafe|danger).*(bail|reform)/i, /reform.*(fail|broken|disaster|hasn't\s+work|not\s+work)/i, /increased?\s+crime/i, /not\s+(?:made|make).+safe/i, /unleash\w*\s+.*crime/i, /crime\s+wave/i] },
+    { id: "anecdote", rx: [/arrested\s*\d+\s*times/i, /repeat\s*offend/i, /revolving\s*door/i, /back\s*on\s*the\s*street/i, /serial\s+offend/i, /career\s+criminal/i] },
+    { id: "own_data", rx: [/(?:even|own|their)\s+(?:data|study|studies|findings)\s+(?:show|suggest|indicate)/i, /high[\s-]?risk.*(?:recidiv|increase)/i] },
+    { id: "jud_disc", rx: [/judge\s*(released|let|freed|can't|cannot|unable)/i, /ties?\s+judges/i, /least\s+restrictive/i, /dangerous\w*\s+(?:standard|consider)/i, /consider\w*\s+(?:public\s+)?(?:safety|danger|risk)/i, /49\s+other\s+states/i, /only\s+state/i, /hands?\s+(?:behind|tied)/i] },
+    { id: "disc_burden", rx: [/discovery.*(burden|impossible|onerous|overwhelm)/i, /prosecutor.*(can't|cannot|impossible|overwhelm)/i] },
+    { id: "police_lies", rx: [/police\s*(said|claim|stat).*(bail|reform)/i, /nypd.*(said|claim|wrote|argues?)/i, /commissioner.*(said|claim|wrote|argues?)/i, /(?:police|officer)\s+(?:union|benevolent)/i] },
+    { id: "racial_erase", rx: [/(?:bail|reform|pretrial).{0,40}(?:race|racial|racist|discriminat|disproportionat|Black|Latino|non-?white|of\s+color)/i, /incarcerat\w+.*(?:non-?white|Black|of\s+color|racial)/i, /exponentially.*(?:black|brown|people\s+of\s+color)/i] },
+    { id: "fed_overreach", rx: [/federal\s+(?:funds?|bill|law|act)/i, /congress\s+(?:will|has|should|pass)/i, /come\s+over\s+the\s+top/i, /prohibit\s+.*federal/i] },
+  ];
+  var rmatches = rules.map(function(r) { return { id: r.id, score: r.rx.reduce(function(sc, rx) { return sc + (rx.test(t) ? 1 : 0); }, 0) }; }).filter(function(rm) { return rm.score > 0; }).sort(function(a, b) { return b.score - a.score; });
+  if (!rmatches.some(function(rm) { return rm.id === "racial_erase"; })) rmatches.push({ id: "racial_erase", score: 0.5 });
+  analysis.overallPatterns = rmatches.length > 0 ? rmatches : [{ id: "corr_caus", score: 0.5 }, { id: "racial_erase", score: 0.3 }];
+
+  // ========================================================
+  // 4. ACTOR DETECTION — stance-aware
+  // Only tag adversary actors. Allies are tracked separately.
+  // ========================================================
+  var adversaryActors = [];
+  var allyActors = [];
+
+  // Build actor stance from their attributions
+  var actorStances = {};
+  analysis.whoSaidWhat.forEach(function(w) {
+    var nameKey = w.who.toLowerCase().replace(/\s+/g, " ").trim();
+    if (!actorStances[nameKey]) actorStances[nameKey] = { anti: 0, pro: 0, neutral: 0 };
+    if (w.stance === "anti-reform") actorStances[nameKey].anti++;
+    else if (w.stance === "pro-reform") actorStances[nameKey].pro++;
+    else actorStances[nameKey].neutral++;
+  });
+
+  // Known KB actors — classify based on stance in THIS article
+  function isAntiInArticle(namePattern) {
+    var found = false;
+    Object.keys(actorStances).forEach(function(k) {
+      if (namePattern.test(k) && actorStances[k].anti > actorStances[k].pro) found = true;
+    });
+    return found;
+  }
+  function isProInArticle(namePattern) {
+    var found = false;
+    Object.keys(actorStances).forEach(function(k) {
+      if (namePattern.test(k) && actorStances[k].pro > actorStances[k].anti) found = true;
+    });
+    return found;
+  }
+
+  if (/ny\s*post|new\s*york\s*post/i.test(t)) adversaryActors.push("ny_post");
+  if (/manhattan\s*institute|city[\s-]*journal/i.test(t)) adversaryActors.push("manhattan_institute");
+  if (/nypd|police\s*(?:commissioner|department|benevolent|union)|sewell|bratton|shea|o'?neill/i.test(t)) {
+    if (isProInArticle(/nypd|sewell|bratton|shea/i)) allyActors.push("nypd");
+    else adversaryActors.push("nypd");
+  }
+  if (/hochul|governor/i.test(t)) {
+    if (isAntiInArticle(/hochul|governor/i)) adversaryActors.push("gov_hochul");
+    else allyActors.push("gov_hochul");
+  }
+  if (/district\s*attorney|(?:^|\s)da\s|bragg|gonzalez|katz|mcmahon/i.test(t)) {
+    if (isProInArticle(/attorney|bragg|gonzalez|katz/i)) allyActors.push("local_das");
+    else adversaryActors.push("local_das");
+  }
+  if (/adams|mayor(?!\s+(?:de|bill))/i.test(t)) {
+    if (isProInArticle(/adams|mayor/i)) allyActors.push("eric_adams");
+    else adversaryActors.push("eric_adams");
+  }
+  // New: detect GOP/Republican figures as adversaries when they attack reform
+  if (/stefanik|blakeman|republican|gop/i.test(t)) {
+    adversaryActors.push("gop_critics");
+  }
+
+  analysis.namedActors = adversaryActors; // For backward compat, this is adversaries only
+  analysis.allyActors = allyActors;
+  analysis.allActors = adversaryActors.concat(allyActors);
+  analysis.actorStances = actorStances;
+
+  // Auto-detect new entities
+  analysis.detectedEntities = {
+    people: entities.people.map(function(p) { return p.name; }),
+    organizations: entities.orgs,
+  };
+
+  return analysis;
+}
+
+// ============================================================
+// GENERATE ALL OUTPUTS — now article-specific
+// ============================================================
+// Simple seeded pseudo-random for deterministic variation
+function seededRandom(seed) {
+  var s = seed;
+  return function() { s = (s * 16807 + 0) % 2147483647; return (s - 1) / 2147483646; };
+}
+function pickOne(arr, rng) { return arr[Math.floor(rng() * arr.length)]; }
+function shuffle(arr, rng) { var a = arr.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+
+function generateAll(inputText, inputUrl, hasImage, kb, seed) {
+  var rng = seededRandom((seed || 1) + 7919);
+  const text = inputText || "";
+  const analysis = analyzeArticle(text, kb);
+  const pats = analysis.overallPatterns;
+  const actors = analysis.namedActors; // adversary actors only
+  const primary = kb.patterns.find(p => p.id === pats[0].id);
+  const secondary = pats.slice(1, 3).map(p => kb.patterns.find(pp => pp.id === p.id)).filter(Boolean);
+  const st = kb.facts.stats;
+  const actorFallbacks = { gop_critics: "GOP critics", ny_post: "NY Post", manhattan_institute: "Manhattan Institute", nypd: "NYPD", gov_hochul: "Governor Hochul", local_das: "local DAs", eric_adams: "Mayor Adams" };
+  const actorNames = actors.map(a => kb.actors[a]?.name || actorFallbacks[a] || a);
+  const actorStr = actorNames.length > 0 ? actorNames.join(", ") : "Critics of Reform";
+  const inputSource = inputUrl ? "\n\nSource: " + inputUrl : "";
+  const imageNote = hasImage ? "\n[Screenshot analyzed — claim extracted from uploaded image]" : "";
+  const voiceSig = kb.voice?.signoff || "justicenotfear.org";
+  const claims = analysis.specificClaims;
+
+  // KEY CHANGE: Use ADVERSARY claims as the primary "whoSaid" for outputs
+  // This ensures we're rebutting the attackers, not allies or researchers
+  const adversary = analysis.adversaryClaims || [];
+  const ally = analysis.allyClaims || [];
+  const allWho = analysis.whoSaidWhat;
+  // whoSaid = adversary claims only (what we're rebutting)
+  const whoSaid = adversary.length > 0 ? adversary : allWho.filter(w => w.stance !== "pro-reform");
+  // Build unique adversary speaker names for display
+  const adversaryNames = [];
+  const seenAdv = new Set();
+  adversary.forEach(function(w) {
+    var key = w.who.toLowerCase().trim();
+    if (!seenAdv.has(key) && key.length > 2) { seenAdv.add(key); adversaryNames.push(w.who); }
+  });
+  // If we have named adversary speakers, use those instead of generic KB actor names
+  const displayActors = adversaryNames.length > 0 ? adversaryNames.join(" and ") : actorStr;
+
+  // Build article-specific rebuttal from extracted claims
+  const articleRebuttal = claims.length > 0
+    ? claims.map(c => c.rebuttal).join("\n\n")
+    : primary.rebuttal;
+
+  // Build a concise summary of what was claimed (adversary claims only)
+  const claimSummary = whoSaid.length > 0
+    ? whoSaid.map(w => w.who + " " + w.verb + " " + w.what).join(". ") + "."
+    : (claims.length > 0
+      ? claims.map(function(c) { return cap(c.claim); }).join(". ") + "."
+      : (text.length > 200 ? text.substring(0, 200) + "..." : text));
+
+  // For formats that quote the article, use full attributed quotes
+  const getQuotable = (w) => w.who + " " + w.verb + " that " + w.what;
+
+  // Ally data (pro-reform voices) — for supporting evidence in outputs
+  const allyQuotes = ally.length > 0 ? ally.map(function(a) { return a.who + " " + a.verb + " that " + a.what; }) : [];
+  const hasAllyData = ally.length > 0;
+
+  // Speaker title resolution — pre-compute titled versions of key names
+  const titleLookup = analysis.titleLookup || {};
+  // For each unique adversary name, compute: { full: "U.S. Rep. Elise Stefanik", short: "Rep. Stefanik" }
+  function resolveName(rawName) {
+    if (!rawName) return { full: "Critics of Reform", short: "Critics" };
+    var words = rawName.trim().split(/\s+/);
+    var lastName = words[words.length - 1].toLowerCase();
+    var entry = titleLookup[lastName];
+    if (!entry) {
+      for (var i = 0; i < words.length; i++) {
+        if (titleLookup[words[i].toLowerCase()]) { entry = titleLookup[words[i].toLowerCase()]; break; }
+      }
+    }
+    if (!entry) return { full: rawName, short: rawName };
+    var shortTitle = (entry.title || "")
+      .replace("Governor", "Gov.").replace("Senator", "Sen.").replace("Congresswoman", "Rep.")
+      .replace("Congressman", "Rep.").replace("Commissioner", "Comm.").replace("Assemblymember", "Asm.")
+      .replace("U.S. Rep.", "Rep.");
+    return { full: entry.fullIntro, short: shortTitle + " " + entry.lastName };
+  }
+  // Pre-resolve adversary names
+  const resolvedAdversaries = adversaryNames.map(resolveName);
+  // "U.S. Rep. Elise Stefanik and Bruce Blakeman" on first mention
+  const fmtDisplayActorsFull = resolvedAdversaries.length > 0
+    ? resolvedAdversaries.map(function(r) { return r.full; }).join(" and ")
+    : displayActors;
+  // "Rep. Stefanik and Blakeman" for short form
+  const fmtDisplayActorsShort = resolvedAdversaries.length > 0
+    ? resolvedAdversaries.map(function(r) { return r.short; }).join(" and ")
+    : displayActors;
+  // Primary adversary speaker (whoSaid[0]) resolved
+  const ws0 = whoSaid.length > 0 ? resolveName(whoSaid[0].who) : { full: displayActors, short: displayActors };
+  // Secondary adversary speaker (whoSaid[1]) resolved
+  const ws1 = whoSaid.length > 1 ? resolveName(whoSaid[1].who) : null;
+
+  // Seed-based variation for all output formats
+  // Shuffle claim order so different claims get featured first on regeneration
+  var shuffledClaims = shuffle(claims.slice(), rng);
+  var sc0 = shuffledClaims[0] || null;
+  var sc1 = shuffledClaims[1] || null;
+  // Shuffle whoSaid order too
+  var shuffledWho = shuffle(whoSaid.slice(), rng);
+  var sw0 = shuffledWho[0] || whoSaid[0];
+  var sws0 = sw0 ? resolveName(sw0.who) : ws0;
+  // Phrasing variations for social posts
+  var twitterHooks = [
+    whoSaid.length > 0 ? sws0.full + " claims " + (sc0 ? sc0.claim : "bail reform is failing") + "." : cap(sc0 ? sc0.claim : "bail reform is failing") + "?",
+    whoSaid.length > 0 ? "FACT CHECK: " + sws0.short + " says " + (sc0 ? sc0.claim : "reform has failed") + "." : "Another false claim about bail reform:",
+    whoSaid.length > 0 ? sws0.short + " is wrong. Here's why." : "They keep saying reform failed. The data keeps saying otherwise.",
+  ];
+  var twitterHook = pickOne(twitterHooks, rng);
+  var rebuttalIntros = [
+    "On the claim that ",
+    "Regarding the assertion that ",
+    "The claim that ",
+    "On ",
+  ];
+
+  return {
+    meta: { inputText: text, inputUrl: inputUrl || null, hasImage, primaryPattern: primary, secondaryPatterns: secondary, actors, actorNames, timestamp: new Date().toLocaleString(), claims, whoSaidWhat: whoSaid, analysis },
+
+    quickRebuttal: (shuffledClaims.length > 0
+      ? shuffledClaims.map(function(c, i) { return (shuffledClaims.length > 1 ? (i+1) + ". " : "") + pickOne(rebuttalIntros, rng) + c.claim + ":\n" + c.rebuttal; }).join("\n\n")
+      : primary.rebuttal + "\n\nThe data is clear: " + st[0].s + " of people released pretrial are not rearrested, and " + st[1].s + " are not rearrested for violent felonies. Court appearance rates improved after reform.")
+      + (adversaryNames.length > 0 ? "\n\nThis follows a documented pattern from " + fmtDisplayActorsFull + "." : (actors.length > 0 ? "\n\nThis follows a documented pattern from " + actorStr + "." : "")),
+
+    twitterPost: (function() {
+      if (shuffledClaims.length > 0) {
+        var statLines = shuffle([
+          "↓ " + st[2].s + " reduction in rearrests post-reform",
+          "↑ Court appearances improved",
+          st[0].s + " of released people NOT rearrested",
+          st[1].s + " NOT rearrested for violent felonies",
+          st[6].s + " of pretrial detainees are non-white",
+        ], rng).slice(0, 3);
+        var closers = ["Facts > Fear.", "Data > Headlines.", "Evidence > Talking points.", "Reform works. Fear doesn't."];
+        return twitterHook + "\n\nThe data says otherwise:\n" + statLines.join("\n") + "\n\n" + pickOne(closers, rng) + "\n\n" + voiceSig;
+      }
+      return "Another misleading claim about bail reform.\n\nWhat the data shows:\n↓ " + st[2].s + " reduction in rearrests\n↑ Court appearances improved\n$556K/year to jail ONE person at Rikers\n\nReform works. Fearmongering doesn't.\n\n" + voiceSig;
+    })(),
+
+    blueskyPost: (function() {
+      if (shuffledClaims.length > 0) {
+        var c = sc0;
+        var bsLead = whoSaid.length > 0
+          ? sws0.full + " says " + c.claim + ". "
+          : "The claim: " + c.claim + ". ";
+        return bsLead +
+          c.rebuttal.split(". ").slice(0, 2).join(". ") + ".\n\n" +
+          pickOne([st[0].s + " of people released pretrial aren't rearrested.", st[2].s + " decrease in rearrests since reform.", st[1].s + " not rearrested for violent felonies."], rng) + " The facts don't support the fear.\n\n" + voiceSig;
+      }
+      return (whoSaid.length > 0 ? sws0.full + " is spreading misinformation about bail reform. " : "More misinformation about bail reform. ") + primary.rebuttal.split(". ").slice(0, 2).join(". ") + ". " + st[0].s + " of people released pretrial aren't rearrested. " + st[1].s + " aren't rearrested for violent felonies.\n\n" + voiceSig;
+    })(),
+
+    instagramCaption: (function() {
+      var igc = sc0 || (claims.length > 0 ? claims[0] : null);
+      var shuffledStats = shuffle([
+        st[0].s + " of people released pretrial are NOT rearrested.",
+        st[1].s + " are not rearrested for violent felonies.",
+        "Rearrests decreased " + st[2].s + " after reform.",
+        "Court appearance rates improved.",
+        "Violent felonies were NEVER part of bail reform."
+      ], rng).slice(0, 4);
+      if (whoSaid.length > 0 && igc) {
+        return sws0.full + " " + (sw0 || whoSaid[0]).verb + " that " + (sw0 || whoSaid[0]).what + ".\n\nThis is false.\n\n" + igc.rebuttal + "\n\nThe data is unambiguous:\n" + shuffledStats.join("\n") + "\n\nDon't let fearmongering override facts.\n\n#BailReform #JusticeNotFear #NewYork #CriminalJusticeReform #Facts #Data";
+      } else if (igc) {
+        return cap(igc.claim) + (!/[.!?]$/.test(igc.claim) ? "." : "") + "\n\nThis is false.\n\n" + igc.rebuttal + "\n\nThe data:\n" + shuffledStats.join("\n") + "\n\nDon't let fearmongering override facts.\n\n#BailReform #JusticeNotFear #NewYork #CriminalJusticeReform #Facts #Data";
+      }
+      return primary.rebuttal.split(". ").slice(0, 2).join(". ") + ".\n\nThe data:\n" + shuffledStats.join("\n") + "\n\n#BailReform #JusticeNotFear #NewYork #CriminalJusticeReform";
+    })(),
+
+    instagramDesign: (function() {
+      // Slide 1: The false claim (what they said)
+      const claimText = whoSaid.length > 0
+        ? ws0.full + " " + whoSaid[0].verb + " that " + whoSaid[0].what + "."
+        : (claims.length > 0
+          ? cap(claims[0].claim) + (!/[.!?]$/.test(claims[0].claim) ? "." : "") + " This is false."
+          : displayActors + " claim bail reform is making New York less safe.");
+      // Slide 2: The truth (specific rebuttal) — use shuffled claims for variation
+      var igClaim = shuffledClaims[0] || claims[0] || null;
+      const truthText = igClaim
+        ? igClaim.rebuttal.split(". ").slice(0, 2).join(". ") + "."
+        : primary.rebuttal.split(". ").slice(0, 2).join(". ") + ".";
+      // Best stat to feature based on claim type — use shuffled claim for variation
+      var igType = igClaim ? igClaim.type : "";
+      const featuredStat = /revolv|anecdote/i.test(igType)
+        ? { big: st[0].s, bigLabel: "of people released pretrial are NOT rearrested", small: st[1].s, smallLabel: "not rearrested for violent felonies" }
+        : /causal|statistic/i.test(igType)
+        ? { big: st[2].s, bigLabel: "decrease in rearrests after reform", small: st[0].s, smallLabel: "of released people NOT rearrested" }
+        : /scope/i.test(igType)
+        ? { big: st[1].s, bigLabel: "NOT rearrested for violent felonies", small: st[2].s, smallLabel: "decrease in rearrests overall" }
+        : /safety/i.test(igType)
+        ? { big: st[2].s, bigLabel: "decrease in rearrests post-reform", small: st[4].s, smallLabel: "decrease in violent felony rearrests" }
+        : { big: st[0].s, bigLabel: "of people released pretrial are NOT rearrested", small: st[1].s, smallLabel: "not rearrested for violent felonies" };
+      return {
+        claimText: claimText,
+        truthText: truthText,
+        headline: claims.length > 0 ? "FALSE." : "MISLEADING.",
+        bigStat: featuredStat.big, bigStatLabel: featuredStat.bigLabel,
+        secondStat: featuredStat.small, secondStatLabel: featuredStat.smallLabel,
+        source: "Data: DCJ at John Jay College | " + voiceSig, brand: "THE FLIP SIDE",
+        actorName: whoSaid.length > 0 ? ws0.short : (actors.length > 0 ? actorNames[0] : null),
+      };
+    })(),
+
+    tiktokScript: "[HOOK — first 3 seconds]\n" + (whoSaid.length > 0 ? "\"" + ws0.full + " is lying about bail reform. Here's the proof.\"" : "\"They're lying to you about bail reform. Here's the proof.\"") + "\n\n[SETUP — what they're claiming]\n" + (whoSaid.length > 0 ? ws0.short + " " + whoSaid[0].verb + " that " + whoSaid[0].what + "." : (claims.length > 0 ? displayActors + " are claiming " + claims[0].claim + "." : displayActors + " are claiming bail reform is making New York less safe.")) + "\n\n[THE TRUTH — data drop]\nHere's what they don't want you to know:\n" + (claims.length > 0 ? claims.slice(0, 2).map(c => "• They say " + c.claim + ". The truth? " + c.rebuttal.split(". ")[0] + ".").join("\n") : "• Bail reform only covers misdemeanors and non-violent felonies.\n• Violent felonies? Judges ALWAYS had the power to set bail.") + "\n• " + st[0].s + " of people released pretrial are NOT rearrested.\n• " + st[1].s + " are not rearrested for violent felonies.\n• Rearrests went DOWN " + st[2].s + " since reform.\n• Court appearances? They went UP.\n\n[THE STAKES]\n" + st[6].s + " of people jailed pretrial in NYC are non-white. It costs " + st[7].s + " PER YEAR to lock up one person at Rikers. That's what they want to go back to.\n\n[CTA]\nFollow @justicenotfear for the facts. Link in bio.\n\n---\nPRODUCTION NOTES: 45-60 sec. Text overlays for stats. Confident, not angry.",
+
+    pressRelease: "FOR IMMEDIATE RELEASE\n[DATE]\n\nContact: [Organization Name]\n[Email] | [Phone]\n\n" + fmtDisplayActorsFull.toUpperCase() + " SPREAD MISINFORMATION ABOUT NEW YORK BAIL REFORM; DATA TELLS A DIFFERENT STORY" + (inputUrl ? "\n\nIn response to: " + inputUrl : "") + "\n\n[City, NY] — " + (whoSaid.length > 0 ? ws0.full + " recently " + whoSaid[0].verb + " that " + whoSaid[0].what + ". " : (claims.length > 0 ? displayActors + " recently claimed " + claims[0].claim + (!/[.!?]$/.test(claims[0].claim) ? ". " : " ") : displayActors + " recently made misleading claims about New York's bail reform laws. ")) + "These claims follow a well-documented pattern of misinformation that has been repeatedly debunked.\n" + (claims.length > 0 ? "\nCLAIM-BY-CLAIM CORRECTIONS:\n" + claims.map((c, i) => "\n" + (i+1) + ". CLAIM: " + cap(c.claim) + "\n   FACT: " + c.rebuttal.split(". ").slice(0, 2).join(". ") + ".").join("") + "\n" : "") + "\nWHAT THE DATA ACTUALLY SHOWS\n\nAccording to the Data Collaborative for Justice at John Jay College:\n\n• Rearrest rates decreased " + st[2].s + " overall\n• Felony rearrests decreased " + st[3].s + "\n• Violent felony rearrests decreased " + st[4].s + "\n• Court appearance rates improved\n• " + st[0].s + " of all released pretrial are not rearrested\n\nWHO THE OLD SYSTEM HARMED\n\n" + st[6].s + " of people incarcerated pretrial in NYC are non-white. At " + st[7].s + " per year per person at Rikers, the pre-reform system was both unjust and fiscally irresponsible.\n\nFor data and sources, visit " + voiceSig + ".\n\n###",
+
+    emailLawmaker: "Subject: Bail Reform Misinformation — The Data Tells a Different Story\n\nDear [Legislator Name],\n\nI'm writing regarding recent claims about New York's bail reform laws" + (whoSaid.length > 0 ? ". " + ws0.full + " " + whoSaid[0].verb + " that " + whoSaid[0].what + "." : (adversaryNames.length > 0 ? " by " + displayActors + "." : (claims.length > 0 ? " — specifically the claim that " + claims[0].claim + "." : "."))) + " I want to ensure you have access to the actual data.\n\nTHE CLAIM: " + claimSummary + inputSource + (claims.length > 0 ? "\n\nPOINT-BY-POINT CORRECTIONS:\n" + claims.map(c => "• " + cap(c.claim) + " — " + c.rebuttal.split(". ")[0] + ".").join("\n") : "") + "\n\nTHE DATA:\n\n- Overall rearrest rates decreased " + st[2].s + " after reform\n- Felony rearrests decreased " + st[3].s + "\n- " + st[0].s + " of all released pretrial are not rearrested\n- " + st[1].s + " are not rearrested for violent felonies\n- Court appearance rates improved\n\nTHE EQUITY DIMENSION:\n\n" + st[6].s + " of people incarcerated pretrial in NYC are non-white. The cost is " + st[7].s + " per person per year at Rikers.\n\nI urge you to consider the evidence when evaluating any proposals to roll back these reforms.\n\nSincerely,\n[Your Name]\n[Organization]",
+
+    emailJournalist: "Subject: Fact-Check Request — Misleading Claims About NY Bail Reform\n\nDear [Reporter Name],\n\nI'm reaching out regarding " + (inputUrl ? "your recent piece" : "recent coverage") + (whoSaid.length > 0 ? " in which " + ws0.full + " " + whoSaid[0].verb + " that " + whoSaid[0].what : (adversaryNames.length > 0 ? " featuring claims by " + displayActors : "")) + "." + (inputUrl ? "\n\nArticle: " + inputUrl : "") + (claims.length > 0 ? "\n\nSeveral specific claims need correction:\n" + claims.map((c, i) => "\n" + (i+1) + ". CLAIM: " + cap(c.claim) + "\n   CORRECTION: " + c.rebuttal.split(". ").slice(0, 2).join(". ") + ".").join("") : "") + "\n\nKEY DATA POINTS:\n\n• Rearrest rates DECREASED " + st[2].s + " after reform\n• " + st[0].s + " of released pretrial are not rearrested\n• Violent felonies were never part of bail reform\n• Court appearances improved\n\nI'm available for background conversations or on-the-record quotes.\n\nBest,\n[Your Name]\n[Organization]",
+
+    letterToEditor: "To the Editor:\n\n" + (whoSaid.length > 0 ? ws0.full + " " + whoSaid[0].verb + " that " + whoSaid[0].what + ". This is misleading." : (claims.length > 0 ? (inputUrl ? "Your recent coverage" : "Recent claims") + (adversaryNames.length > 0 ? " by " + displayActors : "") + " about bail reform — specifically, that " + claims[0].claim + " — misrepresent what the law does and what the data shows." : (inputUrl ? "Your recent coverage" : "Recent claims") + (adversaryNames.length > 0 ? " by " + displayActors : "") + " about bail reform misrepresent what the law does and what the data shows.")) + "\n\n" + (claims.length > 0 ? claims[0].rebuttal.split(". ").slice(0, 2).join(". ") + ". " : "") + "The data from John Jay College is clear: rearrests decreased " + st[2].s + " in NYC after reform, and " + st[0].s + " of people released pretrial are not rearrested.\n\nBefore reform, " + st[6].s + " of people jailed pretrial in NYC were non-white, at a cost of " + st[7].s + " per person per year. The system critics want to restore punished poverty and race — not crime.\n\nNew Yorkers deserve facts, not fearmongering. Visit " + voiceSig + ".\n\n[Your Name]\n[City, State]",
+
+    opEdStyles: (function() {
+      var whoLine = whoSaid.length > 0 ? ws0.full + " " + whoSaid[0].verb + " that " + whoSaid[0].what : "";
+      var whoName = fmtDisplayActorsShort;
+      var whoNameFull = fmtDisplayActorsFull;
+      // Use shuffled claims so regeneration changes which claims are featured
+      var claimList = shuffledClaims.length > 0 ? shuffledClaims : [];
+      var c1 = claimList[0] || null;
+      var c2 = claimList[1] || null;
+      var c3 = claimList[2] || null;
+      // Derive a content fingerprint for unique title/structure selection
+      var claimTypes = claimList.map(function(c) { return c.type; });
+      var hasCausal = claimTypes.some(function(t) { return /causal/i.test(t); });
+      var hasScope = claimTypes.some(function(t) { return /scope|misrepresent/i.test(t); });
+      var hasAnecdote = claimTypes.some(function(t) { return /anecdote|revolv/i.test(t); });
+      var hasCherry = claimTypes.some(function(t) { return /cherry|selective/i.test(t); });
+      var hasRollback = claimTypes.some(function(t) { return /rollback|demand/i.test(t); });
+      var hasSafety = claimTypes.some(function(t) { return /safety|crisis/i.test(t); });
+      var topClaim = c1 ? c1.claim.slice(0, 50) : "";
+      // Build topic-specific lead-in phrases
+      var topicHook = hasCausal ? "the claim that reform causes crime" :
+        hasScope ? "a deliberate conflation of misdemeanors with violent felonies" :
+        hasAnecdote ? "one scary story meant to undo a law that helps thousands" :
+        hasRollback ? "the push to return to a system that punished poverty" :
+        hasSafety ? "manufactured panic about public safety" :
+        hasCherry ? "cherry-picked data that collapses under scrutiny" : "the same recycled fear";
+      var claimCount = claimList.length;
+      var claimNoun = claimCount === 1 ? "1 Claim" : claimCount + " Claims";
+
+      // ----- MONEY STYLE — different title pools based on claim type -----
+      var moneyTitles = hasCausal ? [
+        "The " + st[7].s + " Question Nobody Is Asking About " + whoName + "'s Crime Claims",
+        "Bail Reform Didn't Cause Crime. But Attacking It Is Very Profitable.",
+        whoName + " Blames Reform for Crime. The Bail Bond Industry Blames Reform for Lost Revenue."
+      ] : hasAnecdote ? [
+        "One Headline. " + st[7].s + " Per Year. Follow the Money.",
+        whoName + " Wants You Scared. Here's Who Benefits From Your Fear.",
+        "The Real Cost of Scare Headlines About Bail Reform"
+      ] : [
+        "Who Profits When You're Afraid of Bail Reform?",
+        st[7].s + " Per Person Per Year — That's What's Really at Stake",
+        whoName + " Won't Tell You Who Benefits From Rolling Back Reform"
+      ];
+      var moneyTitle = pickOne(moneyTitles, rng);
+      var moneyOpeners = [
+        "Every few weeks, the same cycle plays out. " + (whoLine ? cap(whoLine) + ". " : cap(whoName) + " attack bail reform. ") + "The headlines are alarming. The conclusion is always the same: roll back the law.\n\nBut before you accept that conclusion, ask a different question: who benefits?",
+        (whoLine ? cap(whoLine) + "." : cap(whoName) + " are back at it, attacking bail reform.") + " The claim sounds urgent. But urgency is a feature, not a bug — it's designed to stop you from asking the obvious question: who profits from the old system?",
+        "There are two ways to read " + (whoLine ? whoName + "'s claim that " + whoSaid[0].what : "attacks on bail reform") + ". One: take it at face value. Two: follow the money. Let's try door number two."
+      ];
+      var moneyOpener = pickOne(moneyOpeners, rng);
+
+      // ----- CONCEDE STYLE — different title pools -----
+      var concedeTitles = hasSafety ? [
+        "Your Fear About Crime Is Valid. " + whoName + "'s Solution Isn't.",
+        "Yes, Crime Is Real. No, Caging Poor People Won't Stop It.",
+        "Safety Matters. That's Exactly Why Bail Reform Should Stay."
+      ] : hasCausal ? [
+        whoName + " Says Reform Caused Crime. The Data Says Otherwise. Both Things Matter.",
+        "Crime Went Up Everywhere. Only in New York Did They Blame a Misdemeanor Law.",
+        "What If " + whoName + " Is Right to Worry but Wrong About the Cause?"
+      ] : [
+        whoSaid.length > 0 ? whoName + " Is Right to Care About Safety. " + whoName + " Is Wrong About the Solution." : "Yes, We Should Talk About Crime. No, We Shouldn't Roll Back Bail Reform.",
+        "I Take " + whoName + "'s Concerns Seriously. The Data Takes Them Apart.",
+        "The Critics Aren't Wrong to Be Afraid. They're Wrong About What to Do Next."
+      ];
+      var concedeTitle = pickOne(concedeTitles, rng);
+      var concedeOpeners = [
+        (whoLine ? cap(whoLine) + ". " : "") + "And here's something you might not expect me to say: I understand the fear.\n\nCrime is real. Violence is real. When people feel unsafe, they want someone to do something. That's not irrational. It's human.",
+        "Let me start with something bail reform supporters rarely say: the other side has a point about one thing. People ARE afraid. That fear is real." + (whoLine ? " When " + whoName + " says " + whoSaid[0].what + ", it lands because it speaks to something people feel." : ""),
+        "I'm not going to pretend everything is fine. " + (whoLine ? whoName + " raises safety concerns. " : "The critics raise safety concerns. ") + "Good. We should talk about safety. But we should talk about it honestly."
+      ];
+      var concedeOpener = pickOne(concedeOpeners, rng);
+
+      // ----- TAKEDOWN STYLE — different title pools -----
+      var takedownTitles = [
+        "Fact-Checking " + (whoSaid.length > 0 ? whoName + " on Bail Reform: " + claimNoun + ", Zero Truths" : "the " + claimNoun + " Critics Keep Getting Wrong"),
+        claimNoun + " About Bail Reform. " + claimNoun + " That Don't Survive Contact With Data.",
+        (whoSaid.length > 0 ? whoName + " Made " + claimNoun + " About Bail Reform. Here Are " + claimNoun + " Corrections." : claimNoun + " Down: What the Anti-Reform Playbook Gets Wrong"),
+        "The Receipt Check: " + (whoSaid.length > 0 ? whoName + "'s " + claimNoun + " vs. the Actual Evidence" : "Every Claim, Every Fact")
+      ];
+      var takedownTitle = pickOne(takedownTitles, rng);
+      var takedownFormats = shuffle(["verdict", "claim_vs_fact", "numbered"], rng);
+      var takedownFormat = takedownFormats[0];
+
+      // ----- BIG PICTURE STYLE — different title pools -----
+      var bigpictureTitles = hasRollback ? [
+        whoName + " Wants to Go Backward. America Is Moving Forward.",
+        "The Rollback Push Isn't About Safety. It's About Who Deserves Freedom Before Trial.",
+        "Every Reform in History Faced This Backlash. Bail Reform Is No Different."
+      ] : hasScope ? [
+        whoName + " Isn't Just Attacking a Law. " + whoName + " Is Attacking the Presumption of Innocence.",
+        "Bail Reform Changed One Thing: Poor People Stopped Going to Jail for Being Poor. That's What " + whoName + " Wants to Undo.",
+        "What We're Really Arguing About When We Argue About Bail Reform"
+      ] : [
+        whoSaid.length > 0 ? whoName + " Isn't Just Attacking a Law. " + whoName + " Is Attacking the Idea That Poor People Deserve Freedom." : "The Fight Over Bail Reform Is Really a Fight Over Who Deserves Freedom",
+        "From Debtors' Prisons to Rikers: The Centuries-Long Fight " + whoName + " Is Trying to Reverse",
+        "This Isn't Just About New York. It's About Whether \"Innocent Until Proven Guilty\" Means Anything."
+      ];
+      var bigpictureTitle = pickOne(bigpictureTitles, rng);
+
+      // ===== BODY PARAGRAPH VARIATION POOLS =====
+      // Each pool has 3+ options; pickOne(pool, rng) selects per regeneration
+
+      // -- FOLLOW THE MONEY body pools --
+      var moneyPipelines = [
+        "The pre-reform system processed " + st[7].s + " per year to incarcerate a single person at Rikers. That's not a typo — over half a million dollars, per person, per year, to cage people who have not been convicted of anything. That money flows to corrections officer overtime, private contractors, bail bond companies, and the vast machinery of pretrial detention. Reform threatened that pipeline. And now that pipeline is fighting back.",
+        "Before reform, New York spent " + st[7].s + " per year to lock up one person at Rikers — someone who hadn't been convicted of anything. That money went to overtime pay for corrections officers, private security contracts, and an entire bail bond industry that profited from poverty. When reform cut into those revenue streams, the pushback was immediate and fierce.",
+        "Here's a number you won't hear from " + whoName + ": " + st[7].s + ". That's the annual cost per person at Rikers. Multiply that by tens of thousands of pretrial detainees. That's not a line item — it's an industry. Bail bond companies, private contractors, corrections unions — all of them had a financial stake in keeping people locked up before trial. Reform threatened every one of those interests."
+      ];
+      var moneyPatterns = [
+        "The pattern is consistent: " + topicHook + " designed to overwhelm systemic data showing reform is working. Rearrests decreased " + st[2].s + ". Court appearances improved. " + st[0].s + " of released people are not rearrested.",
+        "Every time the data affirms reform, the attacks escalate. " + st[0].s + " of people released pretrial are not rearrested. Rearrests dropped " + st[2].s + ". Court appearances went up, not down. That's what " + topicHook + " is designed to bury.",
+        "Here's what the scare campaign doesn't want you to see: rearrests went down " + st[2].s + " after reform. " + st[0].s + " of released people are not rearrested. Court appearances improved. The data makes the case for reform. So opponents have to make their case with fear instead."
+      ];
+      var moneyWhys = [
+        "So why do the attacks keep coming? Because bail reform isn't just a policy — it's a threat to a system that enriched certain interests at the expense of mostly poor, mostly non-white New Yorkers. " + st[6].s + " of people jailed pretrial in NYC were non-white. That's who the old system targeted. That's who a rollback would target again.",
+        "Follow the money and you'll find your answer. The pre-reform system locked up a disproportionately non-white population — " + st[6].s + " of pretrial detainees in NYC — at enormous public expense. Reform didn't just change a law; it disrupted an entire economic ecosystem built on caging poor people.",
+        "The money explains the ferocity of the opposition. Pretrial detention in NYC disproportionately jailed people of color — " + st[6].s + " non-white — generating hundreds of millions in corrections spending. The people who benefited from that spending are the same people funding the attacks on reform."
+      ];
+      var moneyClosers = [
+        "Next time you see " + (whoSaid.length > 0 ? whoName + " on TV" : "a scare headline") + " about bail reform, don't just ask \"is this true?\" Ask \"who paid for this story?\"",
+        "The real question isn't whether bail reform works — the data already answered that. The question is who profits when you believe it doesn't.",
+        "When " + (whoSaid.length > 0 ? whoName + " attacks" : "politicians attack") + " reform, they're not protecting public safety. They're protecting a business model that ran on incarcerating the innocent and the poor."
+      ];
+
+      // -- CONCEDE & REDIRECT body pools --
+      var concedeBridges = [
+        "But the question isn't whether crime exists. The question is whether bail reform caused it — and whether rolling back reform would reduce it. On both counts, the answer is no.",
+        "But here's where the conversation goes wrong: fear gets treated as evidence. Feeling unsafe and being unsafe are not the same thing. And the people demanding rollback aren't offering safety — they're offering the illusion of it.",
+        "But wanting to do something and doing the right thing are different. And rolling back reform isn't the right thing. It's the comfortable thing — comfortable because it sounds tough, even though the data says it wouldn't work."
+      ];
+      var concedeDataParas = [
+        "The John Jay College data is unambiguous: rearrests decreased " + st[2].s + " after reform. Felony rearrests dropped " + st[3].s + ". Violent felony rearrests dropped " + st[4].s + ". Court appearance rates improved.",
+        "Look at what actually happened after reform. The Data Collaborative for Justice at John Jay College tracked outcomes rigorously: rearrests fell " + st[2].s + ". Felony rearrests fell " + st[3].s + ". " + st[0].s + " of released people were not rearrested at all. Court appearances went up.",
+        "The numbers tell a story the fear campaign can't afford you to hear. Rearrests dropped — by " + st[2].s + " overall, " + st[3].s + " for felonies, " + st[4].s + " for violent felonies. Court appearance rates improved. Reform didn't make us less safe. It made us more fair without sacrificing safety."
+      ];
+      var concedeRollbacks = [
+        "Now consider what rolling back reform would actually do. It would return us to a system where judges set bail based on what a person can pay, not what risk they pose. The people who would go back to jail aren't the ones in the scare headlines — they're the thousands of New Yorkers held on misdemeanors because they couldn't afford $500. " + st[6].s + " of them were non-white. It cost taxpayers " + st[7].s + " per year per person.",
+        "A rollback wouldn't target the people in the headlines. It would target the people nobody writes about: the single mother held on a misdemeanor who loses her apartment in three days. The teenager who misses finals because he can't post $250 bail. Before reform, " + st[6].s + " of pretrial detainees were non-white. It cost " + st[7].s + " per person per year. That's the system rollback advocates want to restore.",
+        "Here's what going backward looks like in practice: not more safety, but more poverty-based incarceration. Before reform, if you couldn't scrape together a few hundred dollars, you stayed in a cell. " + st[6].s + " of those pretrial detainees were non-white. We spent " + st[7].s + " per person per year to hold them. Not because they were dangerous — because they were poor."
+      ];
+      var concedeClosers = [
+        "You can want safer streets and support bail reform. The data shows those aren't contradictions — they're the same thing.",
+        "Safety and reform aren't opposites. The data proves they're allies. The only contradiction is between the fear narrative and the facts.",
+        "Caring about public safety and supporting bail reform aren't competing impulses. They're the same impulse — directed by evidence instead of fear."
+      ];
+
+      // -- TAKEDOWN body pools --
+      var takedownOpeners = [
+        (whoLine ? cap(whoLine) + ". " : cap(whoName) + " recently attacked bail reform. ") + "Let's go through " + (claimList.length > 0 ? "the specific claims" : "the standard arguments") + ".",
+        (whoLine ? cap(whoLine) + "." : cap(whoName) + " went after bail reform again.") + " We've heard these claims before. Let's check them against the evidence — one at a time.",
+        "Another round of attacks on bail reform" + (whoLine ? ", this time from " + whoName + " claiming " + whoSaid[0].what : "") + ". " + (claimList.length > 0 ? "Here's every claim, matched against the data." : "Let's separate fact from talking point.")
+      ];
+      var takedownBottomLines = [
+        "--- THE BOTTOM LINE ---\n\nEvery major study of New York's bail reform tells the same story: rearrests down " + st[2].s + ". Felony rearrests down " + st[3].s + ". Court appearances up. " + st[0].s + " of all released pretrial not rearrested.\n\nWhat the critics never mention: before reform, " + st[6].s + " of people caged pretrial in NYC were non-white, at a cost of " + st[7].s + " per person per year. That's not public safety. That's mass pretrial incarceration.",
+        "--- THE SCORECARD ---\n\nClaims that survive contact with the data: zero.\n\nWhat the data actually shows: rearrests down " + st[2].s + ". Felony rearrests down " + st[3].s + ". Violent felony rearrests down " + st[4].s + ". Court appearances up.\n\nWhat the critics won't tell you: " + st[6].s + " of people locked up pretrial in NYC were non-white. Each one cost taxpayers " + st[7].s + " per year. Reform fixed that. Rollback would break it again.",
+        "--- THE VERDICT ---\n\n" + claimNoun + " checked. " + claimNoun + " debunked. The research is consistent: rearrests fell " + st[2].s + ". " + st[0].s + " of released people are not rearrested. Violent felony rearrests dropped " + st[4].s + ".\n\nThe old system held " + st[6].s + " non-white pretrial detainees at " + st[7].s + " per person per year. The critics don't want reform evaluated on the data — because the data sides with reform."
+      ];
+
+      // -- BIGGER PICTURE body pools --
+      var bigpictureHistories = [
+        "For most of American history, if you were accused of a crime and couldn't afford bail, you went to jail. Not because a judge found you dangerous. Not because the evidence was strong. Because you were poor.",
+        "The cash bail system was never designed to keep anyone safe. It was designed to keep courts running — and it did so by locking up anyone who couldn't pay. For decades, \"innocent until proven guilty\" had an unspoken asterisk: *unless you're broke.",
+        "Before reform, New York's pretrial system operated on a simple, brutal principle: your freedom depended on your bank account. Judges set bail. If you had money, you went home. If you didn't, you went to a cell at Rikers — sometimes for months — without being convicted of anything."
+      ];
+      var bigpictureMovements = [
+        "In 2019, New York joined a national movement to change that. New Jersey had already eliminated cash bail entirely in 2017, with bipartisan support. California, Illinois, and the federal system moved in the same direction. The principle was simple: freedom before trial should depend on risk, not wealth.",
+        "The push to end cash bail didn't start in Albany. New Jersey went first, eliminating money bail in 2017. Then California. Then Illinois. The federal system was already there. By 2019, when New York reformed its bail laws, it was joining a growing national consensus: wealth should not determine freedom.",
+        "New York wasn't the pioneer — it was catching up. New Jersey, California, Illinois, and the federal system had all moved to end or limit cash bail. The evidence was already in from New Jersey: crime didn't spike, courts kept functioning, and thousands of people kept their jobs and families intact while awaiting trial."
+      ];
+      var bigpictureBacklash = [
+        (whoLine ? "Now " + whoName + " " + whoSaid[0].verb + " that " + whoSaid[0].what + ". " : "Now " + whoName + " want to go backward. ") + "This is not new. Every criminal justice reform in American history — Miranda rights, the right to counsel, ending debtors' prisons — faced the same backlash. The playbook is always the same: find the most frightening case, put it on the front page, and tell people they have to choose between safety and rights.",
+        (whoLine ? "Now " + whoName + " claims " + whoSaid[0].what + ". " : "Now " + whoName + " want to undo the progress. ") + "This backlash has a long pedigree. When Miranda rights were established, critics said criminals would go free. When the right to counsel was expanded, opponents called it coddling. Every time America moved toward a more just system, someone said the sky was falling. The sky is still up there.",
+        "The backlash was predictable — and predicted. " + (whoLine ? whoName + " now " + whoSaid[0].verb + " that " + whoSaid[0].what + ". " : whoName + " want to reverse course. ") + "But the same arguments were made against every reform: the end of debtors' prisons, the right to an attorney, Miranda warnings. Each time, critics framed justice as a threat to safety. Each time, the data proved them wrong."
+      ];
+      var bigpictureDataParas = [
+        "But the data shows that's a false choice. Since reform, rearrests in NYC decreased " + st[2].s + ". " + st[0].s + " of released people are not rearrested. " + st[1].s + " are not rearrested for violent felonies. Courts function better — appearance rates improved.",
+        "And once again, the data disproves the fear. Rearrests dropped " + st[2].s + " after reform. Felony rearrests fell " + st[3].s + ". " + st[0].s + " of people released pretrial were not rearrested. Court appearances went up, not down. The reform is working.",
+        "History is repeating itself — reform works, and opponents refuse to accept it. Rearrests dropped " + st[2].s + ". Violent felony rearrests dropped " + st[4].s + ". " + st[0].s + " of released people are not rearrested. The evidence is overwhelming."
+      ];
+      var bigpictureHumanCost = [
+        "What the fear narrative erases is the human reality of the old system. " + st[6].s + " of people jailed pretrial in NYC were non-white. " + st[7].s + " per year to lock up one person at Rikers. Tens of thousands of people lost jobs, housing, and custody while legally innocent.",
+        "Behind every statistic is a person. Before reform, " + st[6].s + " of pretrial detainees in NYC were non-white — held not because they were dangerous but because they were poor. Each one cost taxpayers " + st[7].s + " per year. Many lost jobs within days. Many lost housing within weeks. Many lost custody of their children.",
+        "The human toll of the old system doesn't make headlines, but it should. " + st[6].s + " non-white. " + st[7].s + " per person per year. Thousands of jobs lost. Families separated. All before a single conviction. That's the system critics want to restore — not because it worked, but because it felt tough."
+      ];
+      var bigpictureClosers = [
+        "This isn't about one law in one state. It's about whether America means it when we say \"innocent until proven guilty.\" The data says reform works. The question is whether we have the courage to keep going.",
+        "Bail reform isn't the end of the story. It's one chapter in a centuries-long struggle over who deserves freedom and who deserves cages. The data is in. Reform works. The only question left is whether we're brave enough to follow the evidence.",
+        "What happens in New York will set the precedent for the country. If fear-based attacks can roll back a policy that the data shows is working, then evidence-based reform is finished everywhere. The stakes are that high."
+      ];
+
+      return [
+        // STYLE 1: FOLLOW THE MONEY
+        { id: "money", label: "Follow the Money", desc: "Exposes the political and financial incentives behind the attacks",
+          text: "[HEADLINE]: " + moneyTitle + "\n\n" +
+          moneyOpener + "\n\n" +
+          pickOne(moneyPipelines, rng) + "\n\n" +
+          (c1 ? "Consider the specific claim that " + c1.claim + ". " + c1.rebuttal + "\n\n" : "") +
+          (c2 ? "Or that " + c2.claim + ". " + c2.rebuttal + "\n\n" : "") +
+          pickOne(moneyPatterns, rng) + "\n\n" +
+          pickOne(moneyWhys, rng) + "\n\n" +
+          pickOne(moneyClosers, rng) + "\n\n[Your Name] is [title/affiliation]." + (inputUrl ? " Responding to: " + inputUrl : "") + " For data: " + voiceSig + "." },
+
+        // STYLE 2: CONCEDE AND REDIRECT
+        { id: "concede", label: "Concede & Redirect", desc: "Acknowledges concerns, then shows rollback makes things worse",
+          text: "[HEADLINE]: " + concedeTitle + "\n\n" +
+          concedeOpener + "\n\n" +
+          pickOne(concedeBridges, rng) + "\n\n" +
+          (c1 ? cap(c1.claim) + "? " + c1.rebuttal + "\n\n" : "") +
+          pickOne(concedeDataParas, rng) + "\n\n" +
+          pickOne(concedeRollbacks, rng) + "\n\n" +
+          (c2 ? "On the specific claim that " + c2.claim + ": " + c2.rebuttal + "\n\n" : "") +
+          pickOne(concedeClosers, rng) + "\n\n[Your Name] is [title/affiliation]." + (inputUrl ? " Responding to: " + inputUrl : "") + " Sources: " + voiceSig + "." },
+
+        // STYLE 3: POINT-BY-POINT TAKEDOWN
+        { id: "takedown", label: "Point-by-Point Takedown", desc: "Systematic fact-check of each specific claim in the article",
+          text: "[HEADLINE]: " + takedownTitle + "\n\n" +
+          pickOne(takedownOpeners, rng) + "\n\n" +
+          (claimList.length > 0 ?
+            (takedownFormat === "verdict" ?
+              claimList.map(function(c, i) {
+                return "--- CLAIM " + (i + 1) + ": \"" + cap(c.claim).replace(/\.$/, "") + "\" ---\n" +
+                  "VERDICT: " + (c.type.match(/scope|misrepresent/i) ? "MISREPRESENTATION" :
+                    c.type.match(/anecdote/i) ? "ANECDOTE, NOT EVIDENCE" :
+                    c.type.match(/cherry|selective/i) ? "CHERRY-PICKED" :
+                    c.type.match(/causal/i) ? "CORRELATION ≠ CAUSATION" :
+                    "MISLEADING") + "\n" +
+                  c.rebuttal;
+              }).join("\n\n") + "\n\n"
+            : takedownFormat === "claim_vs_fact" ?
+              claimList.map(function(c, i) {
+                return "CLAIM: " + cap(c.claim) + "\nFACT: " + c.rebuttal;
+              }).join("\n\n") + "\n\n"
+            :
+              claimList.map(function(c, i) {
+                return (i + 1) + ". " + cap(c.claim).replace(/\.$/, "") + "\n\n" +
+                  "This is " + (c.type.match(/scope|misrepresent/i) ? "a misrepresentation of what the law does" :
+                    c.type.match(/anecdote/i) ? "an anecdote being used to override systemic data" :
+                    c.type.match(/cherry|selective/i) ? "a selective reading of the research" :
+                    c.type.match(/causal/i) ? "a correlation presented as causation" :
+                    "misleading") + ".\n\n" +
+                  c.rebuttal;
+              }).join("\n\n") + "\n\n"
+            )
+          : "The standard anti-reform playbook: blame reform for crime, cite dramatic individual cases, ignore that rearrests decreased " + st[2].s + ", and never mention that violent felonies were never part of the law.\n\n") +
+          pickOne(takedownBottomLines, rng) + "\n\n[Your Name] is [title/affiliation]." + (inputUrl ? " Responding to: " + inputUrl : "") + " Every number sourced at " + voiceSig + "." },
+
+        // STYLE 4: THE BIGGER PICTURE
+        { id: "bigpicture", label: "The Bigger Picture", desc: "Places this attack in the context of the national reform movement",
+          text: "[HEADLINE]: " + bigpictureTitle + "\n\n" +
+          pickOne(bigpictureHistories, rng) + "\n\n" +
+          pickOne(bigpictureMovements, rng) + "\n\n" +
+          pickOne(bigpictureBacklash, rng) + "\n\n" +
+          pickOne(bigpictureDataParas, rng) + "\n\n" +
+          (claimList.length > 0 ? claimList.slice(0, 2).map(function(c) { return cap(c.claim) + "? " + c.rebuttal.split(". ").slice(0, 2).join(". ") + "."; }).join("\n\n") + "\n\n" : "") +
+          pickOne(bigpictureHumanCost, rng) + "\n\n" +
+          pickOne(bigpictureClosers, rng) + "\n\n[Your Name] is [title/affiliation]." + (inputUrl ? " Responding to: " + inputUrl : "") + " For data and historical context: " + voiceSig + "." }
+      ];
+    })(),
+
+    communityTalkingPoints: "COMMUNITY MEETING / TOWN HALL — TALKING POINTS\nTopic: Responding to Misinformation About NY Bail Reform\n" + new Date().toLocaleDateString() + "\n\n═══════════════════════════════════════════════\n\nOPENING:\n\"There's been a lot of misinformation about bail reform. I want to share what the data actually shows.\"\n" + (claims.length > 0 ? "\nRESPONDING TO THIS SPECIFIC ARTICLE:\n" + claims.map(c => "• They claim: " + c.claim + "\n  The truth: " + c.rebuttal.split(". ")[0] + ".").join("\n") + "\n" : "") + "\nTHE BASICS:\n• Bail reform ended cash bail for misdemeanors and non-violent felonies\n• Violent felonies were NEVER affected\n• Before reform, people who couldn't afford bail sat in jail — losing jobs, housing, kids\n\nTHE DATA:\n• ~95% of people released pretrial are NOT rearrested\n• 99% are not rearrested for violent felonies\n• Rearrests went DOWN 8.7% after reform\n• Court appearances IMPROVED\n\nTHE HUMAN COST:\n• 93% of people jailed pretrial in NYC are non-white\n• $556,539 per year to jail ONE person at Rikers\n\nCLOSING:\n\"Bail reform is working. The data shows it. Don't let fearmongering roll back reforms protecting hundreds of thousands of New Yorkers.\"\n\nRESOURCE: " + voiceSig,
+
+    testimonySnippet: "TESTIMONY RE: NEW YORK BAIL REFORM\n[Committee/Body Name]\n[Date]\n\nThank you for the opportunity to testify." + (whoSaid.length > 0 ? " I want to address " + ws0.full + "'s claim that " + whoSaid[0].what + "." : (claims.length > 0 ? " I want to address the claim that " + claims[0].claim + " with the available evidence." : " I want to address recent claims about bail reform with the available evidence.")) + (claims.length > 0 ? "\n\nPoint-by-point:\n" + claims.map((c, i) => (i+1) + ". " + cap(c.claim) + " — " + c.rebuttal.split(". ").slice(0, 2).join(". ") + ".").join("\n") : "") + "\n\nThe Data Collaborative for Justice at John Jay College found:\n\n• Overall rearrests decreased " + st[2].s + "\n• Felony rearrests decreased " + st[3].s + "\n• Violent felony rearrests decreased " + st[4].s + "\n• " + st[0].s + " of all released pretrial are not rearrested\n\n" + st[6].s + " of people incarcerated pretrial in NYC are non-white. The cost is " + st[7].s + " per person per year. Any rollback would disproportionately harm communities of color.\n\n[Name, Title, Organization]",
+
+    newsletterBlurb: "MISINFO ALERT: " + (whoSaid.length > 0 ? ws0.full : fmtDisplayActorsFull) + " Spread" + (whoSaid.length > 0 ? "s" : "") + " False Claims About Bail Reform\n\n" + (whoSaid.length > 0 ? ws0.full + " " + whoSaid[0].verb + " that " + whoSaid[0].what + "." : (claims.length > 0 ? fmtDisplayActorsFull + " are claiming " + claims[0].claim + "." : "You may have seen recent claims that bail reform is making New York less safe.")) + " Here's what you need to know:\n" + (claims.length > 0 ? "\nFACT-CHECKS:\n" + claims.slice(0, 2).map(c => "→ " + cap(c.claim) + " — " + c.rebuttal.split(". ")[0] + ".").join("\n") : "") + "\n\nTHE DATA:\nRearrests DECREASED " + st[2].s + " in NYC. ~95% of released people are not rearrested. Court appearances improved. Violent felonies were never part of bail reform.\n\n93% of people jailed pretrial in NYC are non-white. $556K/year to incarcerate one person at Rikers.\n\nFull fact-check: " + voiceSig,
+
+    whatsappText: "Hey — saw something misleading about bail reform:\n\n" + (whoSaid.length > 0 ? ws0.full + " claimed " + whoSaid[0].what + "." : (claims.length > 0 ? "They're claiming " + claims[0].claim + "." : "Another round of claims that reform is failing.")) + "\n\n" + (claims.length > 0 ? "The truth: " + claims[0].rebuttal.split(". ")[0] + ".\n\n" : "") + "Key facts:\n• ~95% of released people are NOT rearrested\n• 99% not rearrested for violent felonies\n• Rearrests went DOWN 8.7% since reform\n• Violent felonies were NEVER part of bail reform\n\nFull fact-check: " + voiceSig,
+
+    faq: [
+      ...(whoSaid.length > 0 ? [{ q: "Is it true that " + whoSaid[0].what + "?", a: "No. " + (claims.length > 0 ? claims[0].rebuttal : primary.rebuttal) }] : []),
+      ...(claims.map(c => ({ q: "Is it accurate that " + c.claim + "?", a: "No. " + c.rebuttal }))),
+      { q: "Did bail reform affect violent felonies?", a: "No. Bail reform only affected misdemeanors and non-violent felonies. Judges always had full discretion to set bail for violent charges." },
+      { q: "Has crime increased because of bail reform?", a: "No peer-reviewed study found a causal link. Rearrests decreased " + st[2].s + " in NYC. National trends affected states with and without reform equally." },
+      { q: "What was the system like before reform?", a: st[6].s + " of pretrial detainees in NYC were non-white. Cost: " + st[7].s + "/year per person at Rikers. 98% of guilty pleas entered without defendants seeing evidence." },
+    ],
+
+    staffMemo: (function() {
+      // Build a structured, stance-aware memo — never dump full article text
+      var memoHeader = "INTERNAL BRIEFING MEMO — NOT FOR DISTRIBUTION\n" + new Date().toLocaleDateString();
+      var memoRe = "\n\nRE: Responding to " + (adversaryNames.length > 0 ? fmtDisplayActorsFull : (whoSaid.length > 0 ? ws0.full : "recent")) + " claims about bail reform";
+      // Summary: adversary claims only
+      var memoSummary = "\n\nSUMMARY OF ANTI-REFORM CLAIMS:";
+      if (adversary.length > 0) {
+        memoSummary += adversary.map(function(a) { return "\n• " + a.who + " " + a.verb + " that " + a.what; }).join("");
+      } else if (whoSaid.length > 0) {
+        memoSummary += "\n• " + ws0.full + " " + whoSaid[0].verb + " that " + whoSaid[0].what;
+      } else {
+        memoSummary += "\nNew claims mapping to pattern: \"" + primary.label + "\"";
+      }
+      memoSummary += "\nFrequency: " + primary.freq + ".";
+      // Pro-reform voices in the article (allies to amplify)
+      var memoAllies = "";
+      if (ally.length > 0) {
+        memoAllies = "\n\nPRO-REFORM VOICES IN ARTICLE (potential allies/quotes to amplify):";
+        memoAllies += ally.map(function(a) { return "\n• " + a.who + ": " + a.what.substring(0, 120) + (a.what.length > 120 ? "..." : ""); }).join("");
+      }
+      // Research/nuance
+      var memoResearch = "";
+      if (analysis.researchClaims && analysis.researchClaims.length > 0) {
+        memoResearch = "\n\nRESEARCH/NUANCED CLAIMS (handle carefully):";
+        memoResearch += analysis.researchClaims.map(function(r) { return "\n• " + r.who + ": " + r.what.substring(0, 120) + (r.what.length > 120 ? "..." : ""); }).join("");
+      }
+      // Original text excerpt (truncated)
+      var memoExcerpt = "\n\nARTICLE EXCERPT: " + text.substring(0, 500).replace(/\s+/g, " ").trim() + (text.length > 500 ? "..." : "") + inputSource + imageNote;
+      // Pattern, actors, claims
+      var memoPatterns = "\n\nPATTERN MATCH: " + primary.label + (secondary.length > 0 ? "\nSECONDARY: " + secondary.map(function(s) { return s.label; }).join(", ") : "");
+      var memoActors = adversaryNames.length > 0 ? "\nADVERSARY SPEAKERS: " + adversaryNames.join(", ") : (actors.length > 0 ? "\nKNOWN ACTORS: " + actorNames.join(", ") : "");
+      var memoClaims = claims.length > 0 ? "\n\nCLAIM-BY-CLAIM ANALYSIS:\n" + claims.map(function(c, i) { return (i+1) + ". [" + c.type + "] " + (c.speaker ? "(" + c.speaker + ") " : "") + c.claim + "\n   → " + c.rebuttal; }).join("\n\n") : "";
+      var memoStats = "\n\nKEY STATS:\n• " + st[0].s + " released pretrial not rearrested\n• " + st[1].s + " not rearrested for violent felonies\n• " + st[2].s + " decrease in rearrests post-reform\n• " + st[6].s + " of pretrial detainees are non-white\n• " + st[7].s + "/year per person at Rikers";
+      var memoBriefings = "\n\nJNF BRIEFINGS:\n" + primary.briefings.map(function(b) { return "• https://" + b; }).join("\n");
+      var memoChannels = "\n\nRECOMMENDED CHANNELS:\n☐ Social media\n☐ Press release\n☐ Direct journalist email\n☐ Newsletter blast\n☐ Lawmaker email\n\n⚠️ All drafts require human review.";
+      return memoHeader + memoRe + memoSummary + memoAllies + memoResearch + memoExcerpt + memoPatterns + memoActors + memoClaims + memoStats + memoBriefings + memoChannels;
+    })(),
+
+    sources: primary.briefings,
+  };
+}
+
+// ---- UI ----
+const CATEGORIES = [
+  { label: "Quick Response", tabs: [{ id: "rebuttal", label: "Quick Rebuttal", icon: "⚡" }, { id: "staff_memo", label: "Staff Memo", icon: "📋" }, { id: "analysis", label: "Pattern Analysis", icon: "🔍" }, { id: "claims", label: "Claim Breakdown", icon: "🎯" }] },
+  { label: "Social Media", tabs: [{ id: "twitter", label: "Twitter/X", icon: "𝕏" }, { id: "bluesky", label: "Bluesky", icon: "🦋" }, { id: "instagram", label: "Instagram", icon: "📷" }, { id: "tiktok", label: "TikTok", icon: "🎵" }] },
+  { label: "Press & Media", tabs: [{ id: "press_release", label: "Press Release", icon: "📰" }, { id: "email_journalist", label: "Email Journalist", icon: "✉️" }, { id: "lte", label: "Letter to Editor", icon: "📝" }, { id: "oped", label: "Op-Ed Draft", icon: "📄" }] },
+  { label: "Advocacy", tabs: [{ id: "email_lawmaker", label: "Email Lawmaker", icon: "🏛️" }, { id: "community", label: "Community Meeting", icon: "🎤" }, { id: "testimony", label: "Testimony", icon: "⚖️" }] },
+  { label: "Outreach", tabs: [{ id: "newsletter", label: "Newsletter", icon: "📢" }, { id: "whatsapp", label: "Text/WhatsApp", icon: "💬" }, { id: "faq", label: "Website FAQ", icon: "❓" }] },
+];
+const ALL_TABS = CATEGORIES.flatMap(c => c.tabs);
+
+const EXAMPLES = [
+  { label: "Commissioner Sewell Op-Ed", text: "NYPD Commissioner Sewell wrote that bail reform is emboldening criminals and the rise in rearrests proves the law needs to be rolled back to keep New Yorkers safe." },
+  { label: "NY Post Editorial", text: "A New York Post editorial says a man arrested 57 times was released again thanks to bail reform, calling it a 'revolving door' that puts public safety at risk." },
+  { label: "Hochul Proposal", text: "Governor Hochul says data shows bail reform has led to more crime and she's proposing to eliminate the 'least restrictive means' standard because it ties judges' hands." },
+  { label: "DA on Discovery", text: "The District Attorney says discovery reform is creating an impossible burden on prosecutors, causing cases to be dismissed and letting criminals walk free." },
+  { label: "Violent Crime Blame", text: "After a shooting in Brooklyn, the police union says this is what happens when bail reform lets dangerous people back on the street instead of keeping them locked up." },
+];
+
+function CopyBtn({ text }) {
+  const [copied, setCopied] = useState(false);
+  return React.createElement("button", {
+    onClick: async () => { try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch(e) { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); document.body.removeChild(ta); setCopied(true); setTimeout(() => setCopied(false), 2000); } },
+    style: { padding: "4px 12px", fontSize: 12, borderRadius: 4, border: "1px solid #d1d5db", background: copied ? "#dcfce7" : "white", color: copied ? "#166534" : "#6b7280", cursor: "pointer", flexShrink: 0, transition: "all 0.2s" }
+  }, copied ? "✓ Copied" : "Copy");
+}
+
+function TextBlock({ heading, content, bg, border, titleColor, textColor, subtitle }) {
+  return React.createElement("div", { style: { background: bg || "#f9fafb", border: "1px solid " + (border || "#e5e7eb"), borderRadius: 8, padding: 16 } },
+    React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8, gap: 8 } },
+      React.createElement("div", null,
+        React.createElement("h4", { style: { fontWeight: 600, color: titleColor || "#111", fontSize: 14, margin: 0 } }, heading),
+        subtitle && React.createElement("p", { style: { color: "#9ca3af", fontSize: 11, marginTop: 2 } }, subtitle)
+      ),
+      React.createElement(CopyBtn, { text: content })
+    ),
+    React.createElement("pre", { style: { whiteSpace: "pre-wrap", fontFamily: "inherit", fontSize: 13, lineHeight: 1.6, color: textColor || "#374151", margin: 0 } }, content)
+  );
+}
+
+function IGPreview({ design }) {
+  const [slide, setSlide] = useState(0);
+  const slides = [
+    // Slide 0: The Claim (what they said)
+    function() {
+      return React.createElement("div", { className: "ig-card", style: { borderRadius: 8, overflow: "hidden", boxShadow: "0 4px 12px rgba(0,0,0,0.15)" } },
+        React.createElement("div", { style: { display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%", padding: 24, color: "white", minHeight: 380 } },
+          React.createElement("div", null,
+            React.createElement("p", { style: { fontSize: 10, fontWeight: 700, letterSpacing: 3, opacity: 0.7, marginBottom: 16 } }, design.brand),
+            design.actorName && React.createElement("div", { style: { display: "inline-block", padding: "3px 10px", background: "rgba(239,68,68,0.25)", border: "1px solid rgba(239,68,68,0.4)", borderRadius: 12, fontSize: 10, fontWeight: 600, color: "#fca5a5", marginBottom: 12, letterSpacing: 0.5 } }, design.actorName.toUpperCase()),
+            React.createElement("p", { style: { fontSize: 13, fontWeight: 400, lineHeight: 1.5, opacity: 0.75, fontStyle: "italic", marginBottom: 16 } }, "\u201C" + design.claimText + "\u201D")
+          ),
+          React.createElement("div", null,
+            React.createElement("p", { style: { fontSize: 52, fontWeight: 900, color: "#ef4444", margin: 0, letterSpacing: -1 } }, design.headline),
+            React.createElement("p", { style: { fontSize: 13, opacity: 0.7, marginTop: 8 } }, "Swipe for the facts \u2192"),
+            React.createElement("div", { style: { borderTop: "1px solid rgba(255,255,255,0.15)", paddingTop: 8, marginTop: 12 } },
+              React.createElement("p", { style: { fontSize: 10, opacity: 0.4 } }, design.source)
+            )
+          )
+        )
+      );
+    },
+    // Slide 1: The Truth (data)
+    function() {
+      return React.createElement("div", { className: "ig-card", style: { borderRadius: 8, overflow: "hidden", boxShadow: "0 4px 12px rgba(0,0,0,0.15)", background: "linear-gradient(135deg, #0f3460 0%, #1a1a2e 50%, #16213e 100%)" } },
+        React.createElement("div", { style: { display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%", padding: 24, color: "white", minHeight: 380 } },
+          React.createElement("div", null,
+            React.createElement("p", { style: { fontSize: 10, fontWeight: 700, letterSpacing: 3, opacity: 0.7, marginBottom: 12 } }, "THE FACTS"),
+            React.createElement("p", { style: { fontSize: 13, fontWeight: 500, lineHeight: 1.5, opacity: 0.85 } }, design.truthText)
+          ),
+          React.createElement("div", null,
+            React.createElement("div", { style: { marginBottom: 16 } },
+              React.createElement("p", { style: { fontSize: 48, fontWeight: 900, color: "#4ecdc4", margin: 0 } }, design.bigStat),
+              React.createElement("p", { style: { fontSize: 11, opacity: 0.8, marginTop: 4 } }, design.bigStatLabel)
+            ),
+            React.createElement("div", { style: { marginBottom: 16 } },
+              React.createElement("p", { style: { fontSize: 32, fontWeight: 900, color: "#4ecdc4", margin: 0 } }, design.secondStat),
+              React.createElement("p", { style: { fontSize: 11, opacity: 0.8, marginTop: 4 } }, design.secondStatLabel)
+            ),
+            React.createElement("div", { style: { borderTop: "1px solid rgba(255,255,255,0.2)", paddingTop: 8 } },
+              React.createElement("p", { style: { fontSize: 10, opacity: 0.5 } }, design.source)
+            )
+          )
+        )
+      );
+    }
+  ];
+
+  return React.createElement("div", null,
+    React.createElement("h4", { style: { fontWeight: 600, fontSize: 14, marginBottom: 12 } }, "Instagram Carousel Design (2 slides)"),
+    React.createElement("div", { style: { maxWidth: 380, margin: "0 auto" } },
+      slides[slide](),
+      // Slide navigation
+      React.createElement("div", { style: { display: "flex", justifyContent: "center", alignItems: "center", gap: 12, marginTop: 12 } },
+        React.createElement("button", { onClick: () => setSlide(0), style: { width: 28, height: 28, borderRadius: "50%", border: "1px solid " + (slide === 0 ? "#111" : "#e5e7eb"), background: slide === 0 ? "#111" : "white", color: slide === 0 ? "white" : "#6b7280", fontSize: 11, cursor: "pointer", fontWeight: 600 } }, "1"),
+        React.createElement("button", { onClick: () => setSlide(1), style: { width: 28, height: 28, borderRadius: "50%", border: "1px solid " + (slide === 1 ? "#111" : "#e5e7eb"), background: slide === 1 ? "#111" : "white", color: slide === 1 ? "white" : "#6b7280", fontSize: 11, cursor: "pointer", fontWeight: 600 } }, "2"),
+      ),
+      React.createElement("div", { style: { display: "flex", justifyContent: "center", gap: 8, marginTop: 6 } },
+        React.createElement("span", { style: { fontSize: 10, color: slide === 0 ? "#111" : "#9ca3af", fontWeight: slide === 0 ? 600 : 400 } }, "The Claim"),
+        React.createElement("span", { style: { fontSize: 10, color: "#d1d5db" } }, "|"),
+        React.createElement("span", { style: { fontSize: 10, color: slide === 1 ? "#111" : "#9ca3af", fontWeight: slide === 1 ? 600 : 400 } }, "The Facts")
+      )
+    ),
+    React.createElement("p", { style: { textAlign: "center", fontSize: 11, color: "#9ca3af", marginTop: 8 } }, "Preview — production version exports as PNG")
+  );
+}
+
+function ClaimsPanel({ claims, analysis }) {
+  if (!claims || claims.length === 0) {
+    return React.createElement("div", { style: { padding: 24, textAlign: "center", color: "#9ca3af" } },
+      React.createElement("p", { style: { fontSize: 14, marginBottom: 4 } }, "No specific claims extracted"),
+      React.createElement("p", { style: { fontSize: 12 } }, "Try pasting a longer article excerpt with specific factual assertions.")
+    );
+  }
+  const entities = analysis && analysis.detectedEntities;
+  const whoSaid = analysis && analysis.whoSaidWhat || [];
+  const quotes = analysis && analysis.quotes || [];
+
+  return React.createElement("div", null,
+    // Summary bar
+    React.createElement("div", { style: { display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" } },
+      React.createElement("span", { style: { padding: "4px 10px", background: "#fef2f2", color: "#dc2626", fontSize: 11, borderRadius: 12, fontWeight: 600 } }, claims.length + " claim" + (claims.length !== 1 ? "s" : "")),
+      whoSaid.length > 0 && React.createElement("span", { style: { padding: "4px 10px", background: "#eff6ff", color: "#2563eb", fontSize: 11, borderRadius: 12, fontWeight: 600 } }, whoSaid.length + " attribution" + (whoSaid.length !== 1 ? "s" : "")),
+      entities && entities.people && entities.people.length > 0 && React.createElement("span", { style: { padding: "4px 10px", background: "#f5f3ff", color: "#7c3aed", fontSize: 11, borderRadius: 12, fontWeight: 600 } }, entities.people.length + " people"),
+      entities && entities.organizations && entities.organizations.length > 0 && React.createElement("span", { style: { padding: "4px 10px", background: "#fffbeb", color: "#d97706", fontSize: 11, borderRadius: 12, fontWeight: 600 } }, entities.organizations.length + " org" + (entities.organizations.length !== 1 ? "s" : ""))
+    ),
+
+    // Who said what section
+    whoSaid.length > 0 && React.createElement("div", { style: { background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 8, padding: 12, marginBottom: 16 } },
+      React.createElement("p", { style: { fontSize: 11, fontWeight: 600, color: "#1e40af", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.5 } }, "Attributed statements detected"),
+      whoSaid.slice(0, 8).map((w, i) => React.createElement("div", { key: i, style: { marginBottom: 6, paddingLeft: 8, borderLeft: "2px solid #93c5fd" } },
+        React.createElement("span", { style: { fontSize: 11, fontWeight: 600, color: "#1e3a5f" } }, w.who),
+        React.createElement("span", { style: { fontSize: 11, color: "#6b7280" } }, " " + w.verb + " "),
+        React.createElement("span", { style: { fontSize: 11, color: "#374151", fontStyle: "italic" } }, w.what.length > 120 ? w.what.substring(0, 120) + "..." : w.what)
+      ))
+    ),
+
+    // Entities section (collapsed)
+    entities && (entities.people.length > 0 || entities.organizations.length > 0) && React.createElement("div", { style: { background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 8, padding: 12, marginBottom: 16 } },
+      React.createElement("p", { style: { fontSize: 11, fontWeight: 600, color: "#374151", marginBottom: 6 } }, "People & Organizations Mentioned"),
+      React.createElement("div", { style: { display: "flex", gap: 4, flexWrap: "wrap" } },
+        (entities.people || []).map((p, i) => React.createElement("span", { key: "p" + i, style: { padding: "2px 8px", background: "#f5f3ff", color: "#7c3aed", fontSize: 10, borderRadius: 10 } }, p)),
+        (entities.organizations || []).map((o, i) => React.createElement("span", { key: "o" + i, style: { padding: "2px 8px", background: "#fffbeb", color: "#d97706", fontSize: 10, borderRadius: 10 } }, o))
+      )
+    ),
+
+    // Claims
+    React.createElement("div", { style: { marginBottom: 12 } },
+      React.createElement("h4", { style: { fontWeight: 600, fontSize: 14, marginBottom: 4 } }, claims.length + " Specific Claim" + (claims.length !== 1 ? "s" : "") + " Identified & Rebutted"),
+      React.createElement("p", { style: { fontSize: 12, color: "#6b7280" } }, "Each claim from the article is extracted and addressed with specific data.")
+    ),
+    claims.map((claim, i) => React.createElement("div", { key: i, style: { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 8, padding: 16, marginBottom: 12, borderLeft: "3px solid #ef4444" } },
+      React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 } },
+        React.createElement("span", { style: { display: "inline-block", padding: "2px 8px", background: "#f3f4f6", color: "#6b7280", fontSize: 10, borderRadius: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 } }, claim.type),
+        React.createElement(CopyBtn, { text: "CLAIM: " + claim.claim + "\n\nREBUTTAL: " + claim.rebuttal })
+      ),
+      React.createElement("div", { style: { background: "#fef2f2", borderRadius: 6, padding: 10, marginBottom: 10 } },
+        React.createElement("p", { style: { fontSize: 11, fontWeight: 600, color: "#991b1b", marginBottom: 2 } }, "THEIR CLAIM:"),
+        React.createElement("p", { style: { fontSize: 13, color: "#7f1d1d" } }, claim.claim)
+      ),
+      React.createElement("div", { style: { background: "#f0fdf4", borderRadius: 6, padding: 10 } },
+        React.createElement("p", { style: { fontSize: 11, fontWeight: 600, color: "#14532d", marginBottom: 2 } }, "THE FACTS:"),
+        React.createElement("p", { style: { fontSize: 13, color: "#166534" } }, claim.rebuttal)
+      )
+    ))
+  );
+}
+
+function OpEdPanel({ styles, colors }) {
+  const [selectedStyle, setSelectedStyle] = useState(0);
+  if (!styles || styles.length === 0) return null;
+  const current = styles[selectedStyle];
+  return React.createElement("div", null,
+    // Style selector
+    React.createElement("div", { style: { marginBottom: 12 } },
+      React.createElement("p", { style: { fontSize: 11, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 } }, "Choose a style"),
+      React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 } },
+        styles.map((s, i) => React.createElement("button", {
+          key: s.id,
+          onClick: () => setSelectedStyle(i),
+          style: {
+            textAlign: "left", padding: "8px 12px", borderRadius: 8, cursor: "pointer", transition: "all 0.15s",
+            border: selectedStyle === i ? "2px solid #111827" : "1px solid #e5e7eb",
+            background: selectedStyle === i ? "#111827" : "white",
+            color: selectedStyle === i ? "white" : "#374151"
+          }
+        },
+          React.createElement("p", { style: { fontSize: 12, fontWeight: 600, margin: 0 } }, s.label),
+          React.createElement("p", { style: { fontSize: 10, margin: 0, marginTop: 2, opacity: 0.7 } }, s.desc)
+        ))
+      )
+    ),
+    // The op-ed content
+    React.createElement(TextBlock, { heading: "Op-Ed Draft — " + current.label, content: current.text, ...colors, subtitle: current.desc })
+  );
+}
+
+function FeedbackBanner({ feedback, activeTab }) {
+  const [expanded, setExpanded] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  if (!feedback || feedback.length === 0) return null;
+  // Filter to feedback relevant to this tab, or untagged feedback
+  const relevant = feedback.filter(fb => !fb.outputTab || fb.outputTab === "general" || fb.outputTab === activeTab);
+  const display = showAll ? feedback : relevant;
+  if (display.length === 0) return null;
+  const otherCount = feedback.length - relevant.length;
+  const feedbackColors = { correction: "#dc2626", tone: "#2563eb", nuance: "#7c3aed", specificity: "#ea580c", addition: "#059669", general: "#6b7280" };
+  const feedbackLabels = { correction: "Correction", tone: "Tone", nuance: "Nuance", specificity: "Specificity", addition: "Addition", general: "General" };
+  const tabLabels = { rebuttal: "Quick Rebuttal", twitter: "Twitter/X", bluesky: "Bluesky", instagram: "Instagram", tiktok: "TikTok", press_release: "Press Release", email_journalist: "Email Journalist", email_lawmaker: "Email Lawmaker", lte: "Letter to Editor", oped: "Op-Ed", community: "Community", testimony: "Testimony", newsletter: "Newsletter", whatsapp: "WhatsApp", faq: "FAQ", staff_memo: "Staff Memo", analysis: "Analysis", claims: "Claims" };
+  return React.createElement("div", { style: { background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "8px 12px", marginBottom: 12 } },
+    React.createElement("div", { onClick: () => setExpanded(!expanded), style: { cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" } },
+      React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6 } },
+        React.createElement("span", { style: { fontSize: 13 } }, "\u26A0\uFE0F"),
+        React.createElement("span", { style: { fontSize: 11, fontWeight: 600, color: "#92400e" } }, display.length + " note" + (display.length !== 1 ? "s" : "") + " for this output — review before publishing")
+      ),
+      React.createElement("span", { style: { fontSize: 10, color: "#b45309" } }, expanded ? "\u25B2" : "\u25BC")
+    ),
+    expanded && React.createElement("div", { style: { marginTop: 8, borderTop: "1px solid #fde68a", paddingTop: 8 } },
+      display.map(fb => React.createElement("div", { key: fb.id, style: { display: "flex", gap: 6, alignItems: "flex-start", marginBottom: 6 } },
+        React.createElement("span", { style: { fontSize: 9, padding: "1px 5px", background: (feedbackColors[fb.type] || "#6b7280") + "15", color: feedbackColors[fb.type] || "#6b7280", borderRadius: 8, fontWeight: 600, flexShrink: 0, marginTop: 1 } }, feedbackLabels[fb.type] || fb.type),
+        (fb.outputTab && fb.outputTab !== "general" && fb.outputTab !== activeTab) && React.createElement("span", { style: { fontSize: 9, padding: "1px 5px", background: "#f3f4f6", color: "#6b7280", borderRadius: 8, flexShrink: 0, marginTop: 1 } }, tabLabels[fb.outputTab] || fb.outputTab),
+        React.createElement("span", { style: { fontSize: 11, color: "#78350f" } }, fb.text)
+      )),
+      otherCount > 0 && React.createElement("button", { onClick: (e) => { e.stopPropagation(); setShowAll(!showAll); }, style: { fontSize: 10, color: "#b45309", background: "none", border: "none", cursor: "pointer", padding: "4px 0", textDecoration: "underline" } }, showAll ? "Show only notes for this tab" : "Show " + otherCount + " note" + (otherCount !== 1 ? "s" : "") + " from other tabs")
+    )
+  );
+}
+
+function OutputPanel({ data, activeTab, kb }) {
+  if (!data) return null;
+  const p = data.meta.primaryPattern;
+  const sec = data.meta.secondaryPatterns;
+  const actors = data.meta.actors;
+  const feedback = kb && kb.feedback ? kb.feedback : [];
+
+  const colors = { green: { bg: "#f0fdf4", border: "#bbf7d0", titleColor: "#14532d", textColor: "#166534" }, blue: { bg: "#eff6ff", border: "#bfdbfe", titleColor: "#1e3a5f", textColor: "#1e40af" }, purple: { bg: "#faf5ff", border: "#e9d5ff", titleColor: "#581c87", textColor: "#6b21a8" }, amber: { bg: "#fffbeb", border: "#fde68a", titleColor: "#78350f", textColor: "#92400e" }, indigo: { bg: "#eef2ff", border: "#c7d2fe", titleColor: "#312e81", textColor: "#3730a3" }, yellow: { bg: "#fefce8", border: "#fef08a", titleColor: "#713f12", textColor: "#854d0e" }, pink: { bg: "#fdf2f8", border: "#fbcfe8", titleColor: "#831843", textColor: "#9d174d" }, gray: { bg: "#f9fafb", border: "#e5e7eb", titleColor: "#111827", textColor: "#374151" } };
+
+  // Feedback notes stay in Training Studio only — not shown on outputs
+
+  const getContent = () => {
+    switch(activeTab) {
+    case "rebuttal": return React.createElement(TextBlock, { heading: "Quick Rebuttal", content: data.quickRebuttal, ...colors.green, subtitle: "Article-specific — addresses the actual claims made" });
+    case "claims": return React.createElement(ClaimsPanel, { claims: data.meta.claims, analysis: data.meta.analysis });
+    case "twitter": return React.createElement("div", null, React.createElement(TextBlock, { heading: "Twitter/X Post", content: data.twitterPost, ...colors.blue, subtitle: data.twitterPost.length + " characters" }));
+    case "bluesky": return React.createElement(TextBlock, { heading: "Bluesky Post", content: data.blueskyPost, ...colors.blue, subtitle: data.blueskyPost.length + " characters" });
+    case "instagram": return React.createElement("div", null, React.createElement(IGPreview, { design: data.instagramDesign }), React.createElement("div", { style: { marginTop: 16 } }, React.createElement(TextBlock, { heading: "Instagram Caption", content: data.instagramCaption, ...colors.pink })));
+    case "tiktok": return React.createElement(TextBlock, { heading: "TikTok Script", content: data.tiktokScript, ...colors.purple, subtitle: "45-60 second video script" });
+    case "press_release": return React.createElement(TextBlock, { heading: "Press Release", content: data.pressRelease, ...colors.gray, subtitle: "Fill in [bracketed] fields" });
+    case "email_journalist": return React.createElement(TextBlock, { heading: "Email to Journalist", content: data.emailJournalist, ...colors.amber });
+    case "email_lawmaker": return React.createElement(TextBlock, { heading: "Email to Lawmakers", content: data.emailLawmaker, ...colors.indigo });
+    case "lte": return React.createElement(TextBlock, { heading: "Letter to the Editor", content: data.letterToEditor, ...colors.gray });
+    case "oped": return React.createElement(OpEdPanel, { styles: data.opEdStyles, colors: colors.gray });
+    case "community": return React.createElement(TextBlock, { heading: "Community Meeting Talking Points", content: data.communityTalkingPoints, bg: "#f0fdfa", border: "#99f6e4", titleColor: "#134e4a", textColor: "#115e59" });
+    case "testimony": return React.createElement(TextBlock, { heading: "Legislative Testimony", content: data.testimonySnippet, ...colors.gray });
+    case "newsletter": return React.createElement(TextBlock, { heading: "Newsletter / Email Blast", content: data.newsletterBlurb, bg: "#fff7ed", border: "#fed7aa", titleColor: "#7c2d12", textColor: "#9a3412" });
+    case "whatsapp": return React.createElement(TextBlock, { heading: "Text / WhatsApp Shareable", content: data.whatsappText, ...colors.green });
+    case "faq": return React.createElement("div", null,
+      React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 12 } },
+        React.createElement("h4", { style: { fontWeight: 600, fontSize: 14 } }, "Website FAQ Entries"),
+        React.createElement(CopyBtn, { text: data.faq.map(f => "Q: " + f.q + "\nA: " + f.a).join("\n\n") })
+      ),
+      data.faq.map((f, i) => React.createElement("div", { key: i, style: { background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 8, padding: 12, marginBottom: 8 } },
+        React.createElement("p", { style: { fontWeight: 600, fontSize: 13, marginBottom: 4 } }, "Q: " + f.q),
+        React.createElement("p", { style: { fontSize: 13, color: "#4b5563" } }, "A: " + f.a)
+      ))
+    );
+    case "staff_memo": return React.createElement(TextBlock, { heading: "Internal Staff Briefing Memo", content: data.staffMemo, ...colors.yellow, subtitle: "INTERNAL ONLY" });
+    case "analysis": return React.createElement("div", null,
+      React.createElement("div", { style: { background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: 16, marginBottom: 12 } },
+        React.createElement("h4", { style: { fontWeight: 600, color: "#78350f", fontSize: 13, marginBottom: 4 } }, "Primary Pattern"),
+        React.createElement("p", { style: { fontWeight: 600, color: "#92400e", fontSize: 14 } }, p.label),
+        React.createElement("p", { style: { color: "#a16207", fontSize: 13, marginTop: 4 } }, p.desc),
+        React.createElement("span", { style: { display: "inline-block", marginTop: 8, padding: "2px 8px", background: "#fef3c7", color: "#92400e", fontSize: 11, borderRadius: 12 } }, "Frequency: " + p.freq)
+      ),
+      sec.length > 0 && React.createElement("div", { style: { background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 8, padding: 16, marginBottom: 12 } },
+        React.createElement("h4", { style: { fontWeight: 600, color: "#6b7280", fontSize: 11, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 } }, "Secondary Patterns"),
+        sec.map((s, i) => React.createElement("div", { key: i, style: { marginBottom: 6 } }, React.createElement("p", { style: { fontWeight: 600, fontSize: 13 } }, s.label), React.createElement("p", { style: { fontSize: 12, color: "#6b7280" } }, s.desc)))
+      ),
+      React.createElement("div", { style: { border: "1px solid #e5e7eb", borderRadius: 8, padding: 16 } },
+        React.createElement("h4", { style: { fontWeight: 600, color: "#6b7280", fontSize: 11, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 } }, "Relevant JNF Briefings"),
+        data.sources.map((src, i) => React.createElement("a", { key: i, href: "https://" + src, target: "_blank", style: { display: "block", color: "#2563eb", fontSize: 12, marginBottom: 4, textDecoration: "underline" } }, src))
+      )
+    );
+    default: return null;
+    }
+  };
+
+  return getContent();
+}
+
+function InputSection({ onAnalyze, isProcessing }) {
+  const [mode, setMode] = useState("text");
+  const [text, setText] = useState("");
+  const [url, setUrl] = useState("");
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState(null);
+  const [extracted, setExtracted] = useState(false);
+  const [simulating, setSimulating] = useState(false);
+  const [fetchError, setFetchError] = useState("");
+  const fileRef = useRef(null);
+
+  const simImage = useCallback(() => {
+    setSimulating(true);
+    setTimeout(() => {
+      const sims = [
+        "NYPD Commissioner Sewell wrote that bail reform is emboldening criminals and the rise in rearrests proves the law needs to be rolled back.",
+        "Governor Hochul says bail reform has caused a spike in violent crime and is proposing to roll back the least restrictive means standard because it ties judges' hands.",
+        "After a shooting in the Bronx, the police union blamed bail reform for letting dangerous repeat offenders back on the street.",
+      ];
+      setText(sims[Math.floor(Math.random() * sims.length)]);
+      setExtracted(true); setSimulating(false);
+    }, 1500);
+  }, []);
+
+  const simUrl = useCallback(() => {
+    if (!url.trim()) return;
+    setSimulating(true);
+    setFetchError("");
+    // Try real fetch via multiple CORS proxies, then fall back to guidance
+    const proxies = [
+      "https://api.allorigins.win/raw?url=",
+      "https://corsproxy.io/?",
+    ];
+    const tryFetch = (idx) => {
+      if (idx >= proxies.length) {
+        // All proxies failed — guide user
+        setSimulating(false);
+        setFetchError("Could not auto-extract this article. Please copy the article text from your browser and paste it below.");
+        return;
+      }
+      fetch(proxies[idx] + encodeURIComponent(url.trim()), { signal: AbortSignal.timeout(8000) })
+        .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+        .then(html => {
+          // Parse article text from HTML
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          // Remove scripts, styles, navs, footers, sidebars, ads
+          doc.querySelectorAll("script, style, nav, footer, aside, header, .ad, .sidebar, .nav, .footer, .header, [role='navigation'], [role='banner'], [role='complementary']").forEach(el => el.remove());
+          // Try to find article body first
+          const articleEl = doc.querySelector("article") || doc.querySelector("[role='main']") || doc.querySelector(".article-body, .entry-content, .post-content, .story-body, .article-content, .article__body, main");
+          const container = articleEl || doc.body;
+          // Get paragraphs
+          const paragraphs = Array.from(container.querySelectorAll("p"))
+            .map(p => p.textContent.trim())
+            .filter(t => t.length > 30); // Filter out short nav items
+          // Also get any headline
+          const h1 = doc.querySelector("h1");
+          const headline = h1 ? h1.textContent.trim() : "";
+          // Get author if available
+          const authorEl = doc.querySelector("[rel='author'], .author, .byline, [class*='author'], [class*='byline']");
+          const author = authorEl ? authorEl.textContent.trim() : "";
+
+          if (paragraphs.length < 2) {
+            // Not enough content extracted, try next proxy
+            tryFetch(idx + 1);
+            return;
+          }
+          const extracted = (headline ? headline + "\n\n" : "") + (author ? "By " + author + "\n\n" : "") + paragraphs.join("\n\n");
+          setText(extracted.substring(0, 8000)); // Cap at 8000 chars
+          setExtracted(true);
+          setSimulating(false);
+        })
+        .catch(() => tryFetch(idx + 1));
+    };
+    tryFetch(0);
+  }, [url]);
+
+  const modes = [
+    { id: "text", label: "📝 Paste Text" },
+    { id: "screenshot", label: "📸 Upload Screenshot" },
+    { id: "url", label: "🔗 Paste Link" },
+  ];
+
+  return React.createElement("div", { style: { background: "white", borderRadius: 12, border: "1px solid #e5e7eb", boxShadow: "0 1px 3px rgba(0,0,0,0.05)", marginBottom: 24 } },
+    React.createElement("div", { style: { padding: 16, borderBottom: "1px solid #f3f4f6" } },
+      React.createElement("label", { style: { display: "block", fontSize: 14, fontWeight: 500, color: "#374151", marginBottom: 8 } }, "How do you want to submit the claim?"),
+      React.createElement("div", { style: { display: "flex", gap: 8 } },
+        modes.map(m => React.createElement("button", {
+          key: m.id, onClick: () => { setMode(m.id); setExtracted(false); },
+          className: "input-mode-btn" + (mode === m.id ? " active" : ""),
+          style: { padding: "6px 12px", fontSize: 12, borderRadius: 8, border: "1px solid " + (mode === m.id ? "#111" : "#e5e7eb"), background: mode === m.id ? "#111" : "white", color: mode === m.id ? "white" : "#6b7280", cursor: "pointer" }
+        }, m.label))
+      )
+    ),
+    React.createElement("div", { style: { padding: 16 } },
+      mode === "screenshot" && React.createElement("div", { style: { marginBottom: 16 } },
+        !imagePreview
+          ? React.createElement("div", { onClick: () => fileRef.current?.click(), style: { border: "2px dashed #d1d5db", borderRadius: 8, padding: 32, textAlign: "center", cursor: "pointer" } },
+              React.createElement("p", { style: { color: "#6b7280", fontSize: 14 } }, "Click to upload a screenshot"),
+              React.createElement("input", { ref: fileRef, type: "file", accept: "image/*", style: { display: "none" }, onChange: (e) => { const f = e.target.files?.[0]; if (f) { setImageFile(f); const r = new FileReader(); r.onload = (ev) => setImagePreview(ev.target.result); r.readAsDataURL(f); simImage(); } } })
+            )
+          : React.createElement("div", null,
+              React.createElement("div", { style: { position: "relative", borderRadius: 8, overflow: "hidden", border: "1px solid #e5e7eb" } },
+                React.createElement("img", { src: imagePreview, alt: "Screenshot", style: { width: "100%", maxHeight: 192, objectFit: "contain", background: "#f9fafb" } }),
+                React.createElement("button", { onClick: () => { setImageFile(null); setImagePreview(null); setExtracted(false); setText(""); }, style: { position: "absolute", top: 8, right: 8, background: "rgba(0,0,0,0.5)", color: "white", border: "none", borderRadius: "50%", width: 24, height: 24, cursor: "pointer", fontSize: 12 } }, "×")
+              ),
+              simulating && React.createElement("p", { style: { fontSize: 12, color: "#2563eb", marginTop: 8 } }, "Extracting text with Claude Vision API..."),
+              extracted && React.createElement("p", { style: { fontSize: 12, color: "#16a34a", marginTop: 8 } }, "✓ Text extracted (simulated)")
+            )
+      ),
+      mode === "url" && React.createElement("div", { style: { marginBottom: 16 } },
+        React.createElement("div", { style: { display: "flex", gap: 8 } },
+          React.createElement("input", { type: "url", value: url, onChange: (e) => setUrl(e.target.value), placeholder: "https://nypost.com/2026/01/...", style: { flex: 1, padding: 8, border: "1px solid #e5e7eb", borderRadius: 8, fontSize: 13, outline: "none" } }),
+          React.createElement("button", { onClick: simUrl, disabled: !url.trim() || simulating, style: { padding: "8px 12px", background: simulating ? "#9ca3af" : "#1f2937", color: "white", fontSize: 12, borderRadius: 8, border: "none", cursor: simulating ? "default" : "pointer" } }, simulating ? "Extracting..." : "Extract")
+        ),
+        extracted && React.createElement("p", { style: { fontSize: 12, color: "#16a34a", marginTop: 8 } }, "✓ Article text extracted — review below and click Generate"),
+        fetchError && React.createElement("div", { style: { marginTop: 8, padding: 10, background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8 } },
+          React.createElement("p", { style: { fontSize: 12, color: "#92400e", fontWeight: 500, marginBottom: 4 } }, fetchError),
+          React.createElement("p", { style: { fontSize: 11, color: "#b45309" } }, "Open the article in your browser → Select All (Ctrl+A / Cmd+A) → Copy → Paste below. The more text you include, the better the analysis.")
+        )
+      ),
+      React.createElement("textarea", {
+        value: text, onChange: (e) => { setText(e.target.value); setFetchError(""); },
+        placeholder: 'Paste the article text, claim, quote, or excerpt here.\n\nThe more of the actual article text you paste, the more specific and targeted the responses will be. Full articles work best.',
+        style: { width: "100%", height: 112, padding: 12, border: "1px solid #e5e7eb", borderRadius: 8, fontSize: 13, resize: "none", outline: "none", fontFamily: "inherit", boxSizing: "border-box" }
+      }),
+      // Detect if text looks like just a URL
+      (text.trim().match(/^https?:\/\/\S+$/) && text.trim().length < 200) && React.createElement("div", { style: { marginTop: 8, padding: 10, background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 8 } },
+        React.createElement("p", { style: { fontSize: 12, color: "#1e40af", fontWeight: 500 } }, "That looks like a URL, not article text."),
+        React.createElement("p", { style: { fontSize: 11, color: "#3b82f6", marginTop: 2 } }, "For best results: open the article → copy the actual text → paste it here. Or switch to \"Paste Link\" mode above to try auto-extraction."),
+      ),
+      React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12 } },
+        React.createElement("span", { style: { fontSize: 11, color: "#9ca3af" } }, text.length > 0 ? text.length + " characters — " + (text.length < 200 ? "paste more for better analysis" : text.length < 500 ? "good — more text = more specific" : "great — detailed analysis possible") : "Longer excerpts = more specific responses"),
+        React.createElement("button", {
+          onClick: () => { if (text.trim()) onAnalyze(text, url || null, !!imageFile); },
+          disabled: !text.trim() || isProcessing,
+          style: { padding: "8px 20px", background: (!text.trim() || isProcessing) ? "#d1d5db" : "#111827", color: "white", fontSize: 13, fontWeight: 500, borderRadius: 8, border: "none", cursor: (!text.trim() || isProcessing) ? "default" : "pointer" }
+        }, isProcessing ? "Generating..." : "Generate Response Package")
+      )
+    )
+  );
+}
+
+// ============================================================
+// TRAINING STUDIO — Right slide-out panel
+// ============================================================
+function TrainingPanel({ kb, setKB, open, onClose, activeOutputTab }) {
+  const [tab, setTab] = useState("voice");
+  const [editingPattern, setEditingPattern] = useState(null);
+  const [editingStat, setEditingStat] = useState(null);
+  const [editingFact, setEditingFact] = useState(null);
+  const [editingActor, setEditingActor] = useState(null);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [feedbackType, setFeedbackType] = useState("correction");
+  const [importText, setImportText] = useState("");
+  const [newDocName, setNewDocName] = useState("");
+  const [newDocContent, setNewDocContent] = useState("");
+  const [newDocType, setNewDocType] = useState("speech");
+  const [saved, setSaved] = useState(false);
+
+  const save = (newKB) => { setKB(newKB); saveKB(newKB); setSaved(true); setTimeout(() => setSaved(false), 1500); };
+
+  const tabs = [
+    { id: "voice", label: "Voice" },
+    { id: "patterns", label: "Patterns" },
+    { id: "facts", label: "Facts" },
+    { id: "actors", label: "Actors" },
+    { id: "feedback", label: "Feedback" },
+    { id: "export", label: "Export" },
+  ];
+
+  const feedbackTypes = [
+    { id: "correction", label: "Factual Correction", color: "#dc2626", desc: "A response contained an error or missed key facts" },
+    { id: "tone", label: "Tone / Voice", color: "#7c3aed", desc: "The voice or tone was off — too aggressive, too soft, wrong framing" },
+    { id: "nuance", label: "Missing Nuance", color: "#2563eb", desc: "Response was technically correct but missed important context" },
+    { id: "specificity", label: "Not Specific Enough", color: "#d97706", desc: "Response was too generic — didn't engage with the article" },
+    { id: "addition", label: "New Info to Add", color: "#059669", desc: "New data, source, or talking point that should be incorporated" },
+    { id: "general", label: "General Feedback", color: "#6b7280", desc: "Any other feedback or suggestions" },
+  ];
+
+  const docTypes = [
+    { id: "speech", label: "Speech / Talk" },
+    { id: "oped", label: "Published Op-Ed" },
+    { id: "report", label: "Report / Brief" },
+    { id: "website", label: "Website Content" },
+    { id: "social", label: "Social Media Posts" },
+    { id: "other", label: "Other" },
+  ];
+
+  return React.createElement(React.Fragment, null,
+    React.createElement("div", { className: "training-overlay" + (open ? " open" : ""), onClick: onClose }),
+    React.createElement("div", { className: "training-panel" + (open ? " open" : "") },
+      // Header
+      React.createElement("div", { style: { padding: "12px 16px", borderBottom: "1px solid #e5e7eb", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 } },
+        React.createElement("div", null,
+          React.createElement("h2", { style: { fontSize: 15, fontWeight: 700, margin: 0 } }, "Training Studio"),
+          React.createElement("p", { style: { fontSize: 11, color: "#6b7280", marginTop: 1 } }, "Edit KB, voice, patterns. Changes apply in real time.")
+        ),
+        React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6 } },
+          saved && React.createElement("span", { style: { fontSize: 11, color: "#16a34a" } }, "✓ Saved"),
+          React.createElement("button", { onClick: onClose, style: { padding: "4px 10px", background: "#111827", color: "white", borderRadius: 6, border: "none", fontSize: 12, cursor: "pointer" } }, "Done")
+        )
+      ),
+      // Tabs
+      React.createElement("div", { style: { padding: "8px 16px", borderBottom: "1px solid #f3f4f6", display: "flex", gap: 4, flexShrink: 0, overflowX: "auto" } },
+        tabs.map(t => React.createElement("button", {
+          key: t.id, onClick: () => setTab(t.id),
+          className: "training-tab" + (tab === t.id ? " active" : "")
+        }, t.label))
+      ),
+      // Content
+      React.createElement("div", { style: { flex: 1, overflow: "auto", padding: 16 } },
+
+        // ======== VOICE TAB ========
+        tab === "voice" && React.createElement("div", null,
+          React.createElement("div", { style: { marginBottom: 14 } },
+            React.createElement("label", { style: { display: "block", fontSize: 11, fontWeight: 600, color: "#374151", marginBottom: 4 } }, "Overall Tone"),
+            React.createElement("textarea", { className: "edit-textarea", value: kb.voice?.tone || "", onChange: (e) => { save({...kb, voice: {...kb.voice, tone: e.target.value}}); }, style: { minHeight: 60 } })
+          ),
+          React.createElement("div", { style: { marginBottom: 14 } },
+            React.createElement("label", { style: { display: "block", fontSize: 11, fontWeight: 600, color: "#374151", marginBottom: 4 } }, "Language to Avoid"),
+            React.createElement("textarea", { className: "edit-textarea", value: kb.voice?.avoid || "", onChange: (e) => { save({...kb, voice: {...kb.voice, avoid: e.target.value}}); } })
+          ),
+          React.createElement("div", { style: { marginBottom: 14 } },
+            React.createElement("label", { style: { display: "block", fontSize: 11, fontWeight: 600, color: "#374151", marginBottom: 4 } }, "Preferred Terminology"),
+            React.createElement("textarea", { className: "edit-textarea", value: kb.voice?.terminology || "", onChange: (e) => { save({...kb, voice: {...kb.voice, terminology: e.target.value}}); } })
+          ),
+          React.createElement("div", { style: { marginBottom: 18 } },
+            React.createElement("label", { style: { display: "block", fontSize: 11, fontWeight: 600, color: "#374151", marginBottom: 4 } }, "Default Sign-off URL"),
+            React.createElement("input", { className: "edit-input", value: kb.voice?.signoff || "", onChange: (e) => { save({...kb, voice: {...kb.voice, signoff: e.target.value}}); } })
+          ),
+
+          // Training Documents Section
+          React.createElement("div", { style: { borderTop: "1px solid #e5e7eb", paddingTop: 14 } },
+            React.createElement("h4", { style: { fontSize: 12, fontWeight: 700, color: "#111", marginBottom: 4 } }, "Training Documents"),
+            React.createElement("p", { style: { fontSize: 11, color: "#6b7280", marginBottom: 10 } }, "Upload speeches, op-eds, website content, and other writing samples to train the tool's voice. Paste the text below and the tool will learn your organization's style."),
+
+            // Add new doc
+            React.createElement("div", { style: { background: "#f9fafb", borderRadius: 8, padding: 10, marginBottom: 10, border: "1px solid #e5e7eb" } },
+              React.createElement("div", { style: { display: "flex", gap: 6, marginBottom: 6 } },
+                React.createElement("select", { className: "edit-input", style: { width: 120, flexShrink: 0 }, value: newDocType, onChange: (e) => setNewDocType(e.target.value) },
+                  docTypes.map(dt => React.createElement("option", { key: dt.id, value: dt.id }, dt.label))
+                ),
+                React.createElement("input", { className: "edit-input", value: newDocName, onChange: (e) => setNewDocName(e.target.value), placeholder: "Title / description..." })
+              ),
+              React.createElement("textarea", { className: "edit-textarea", style: { minHeight: 60 }, value: newDocContent, onChange: (e) => setNewDocContent(e.target.value), placeholder: "Paste the full text of a speech, op-ed, report, website page, or social media thread here. The more examples you add, the better the tool learns your voice..." }),
+              React.createElement("div", { style: { display: "flex", gap: 6, marginTop: 6, justifyContent: "flex-end" } },
+                React.createElement("label", { style: { display: "flex", alignItems: "center", gap: 4, fontSize: 11, color: "#6b7280", cursor: "pointer", marginRight: "auto" } },
+                  React.createElement("span", null, "Or upload a .txt file:"),
+                  React.createElement("input", { type: "file", accept: ".txt,.md,.html", style: { fontSize: 10, width: 120 }, onChange: (e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      const r = new FileReader();
+                      r.onload = (ev) => { setNewDocContent(ev.target.result); if (!newDocName) setNewDocName(f.name); };
+                      r.readAsText(f);
+                    }
+                  }})
+                ),
+                React.createElement("button", { className: "small-btn primary", disabled: !newDocContent.trim(), onClick: () => {
+                  const docs = [...(kb.voice?.trainingDocs || []), { id: Date.now(), type: newDocType, name: newDocName || "Untitled", content: newDocContent, date: new Date().toISOString() }];
+                  save({...kb, voice: {...kb.voice, trainingDocs: docs}});
+                  setNewDocName(""); setNewDocContent(""); setNewDocType("speech");
+                }}, "Add to Training")
+              )
+            ),
+
+            // Existing docs
+            (kb.voice?.trainingDocs || []).length > 0 && React.createElement("div", null,
+              React.createElement("p", { style: { fontSize: 10, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 } }, (kb.voice?.trainingDocs || []).length + " training documents"),
+              (kb.voice?.trainingDocs || []).map(doc => React.createElement("div", { key: doc.id, className: "kb-card", style: { padding: 8 } },
+                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start" } },
+                  React.createElement("div", { style: { flex: 1 } },
+                    React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center", marginBottom: 2 } },
+                      React.createElement("span", { style: { padding: "1px 6px", background: "#f3f4f6", fontSize: 9, borderRadius: 4, color: "#6b7280", textTransform: "uppercase", fontWeight: 600 } }, doc.type),
+                      React.createElement("span", { style: { fontSize: 11, fontWeight: 600, color: "#111" } }, doc.name)
+                    ),
+                    React.createElement("p", { style: { fontSize: 10, color: "#9ca3af" } }, doc.content.substring(0, 100) + (doc.content.length > 100 ? "..." : "") + " — " + new Date(doc.date).toLocaleDateString())
+                  ),
+                  React.createElement("button", { className: "small-btn danger", style: { flexShrink: 0, marginLeft: 6 }, onClick: () => {
+                    save({...kb, voice: {...kb.voice, trainingDocs: (kb.voice?.trainingDocs || []).filter(d => d.id !== doc.id)}});
+                  }}, "×")
+                )
+              ))
+            ),
+            (kb.voice?.trainingDocs || []).length === 0 && React.createElement("p", { style: { fontSize: 11, color: "#9ca3af", textAlign: "center", padding: 10 } }, "No training documents yet. Add speeches, op-eds, or website content to calibrate the voice.")
+          )
+        ),
+
+        // ======== PATTERNS TAB ========
+        tab === "patterns" && React.createElement("div", null,
+          React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 } },
+            React.createElement("p", { style: { fontSize: 11, color: "#6b7280" } }, kb.patterns.length + " patterns"),
+            React.createElement("button", { className: "small-btn primary", onClick: () => {
+              const id = "custom_" + Date.now();
+              save({...kb, patterns: [...kb.patterns, { id, label: "New Pattern", desc: "Describe...", rebuttal: "Write rebuttal...", freq: "Unknown", actors: [], briefings: [] }]});
+              setEditingPattern(id);
+            }}, "+ Add")
+          ),
+          kb.patterns.map(p => editingPattern === p.id
+            ? React.createElement("div", { key: p.id, className: "kb-card", style: { borderColor: "#111827" } },
+                React.createElement("input", { className: "edit-input", value: p.label, placeholder: "Label", style: { marginBottom: 6, fontWeight: 600 }, onChange: (e) => { save({...kb, patterns: kb.patterns.map(pp => pp.id === p.id ? {...pp, label: e.target.value} : pp)}); } }),
+                React.createElement("textarea", { className: "edit-textarea", value: p.desc, placeholder: "Description", style: { marginBottom: 6 }, onChange: (e) => { save({...kb, patterns: kb.patterns.map(pp => pp.id === p.id ? {...pp, desc: e.target.value} : pp)}); } }),
+                React.createElement("textarea", { className: "edit-textarea", value: p.rebuttal, placeholder: "Rebuttal", style: { marginBottom: 6, minHeight: 80 }, onChange: (e) => { save({...kb, patterns: kb.patterns.map(pp => pp.id === p.id ? {...pp, rebuttal: e.target.value} : pp)}); } }),
+                React.createElement("div", { style: { display: "flex", gap: 6, justifyContent: "flex-end" } },
+                  React.createElement("button", { className: "small-btn danger", onClick: () => { save({...kb, patterns: kb.patterns.filter(pp => pp.id !== p.id)}); setEditingPattern(null); } }, "Delete"),
+                  React.createElement("button", { className: "small-btn primary", onClick: () => setEditingPattern(null) }, "Done")
+                )
+              )
+            : React.createElement("div", { key: p.id, className: "kb-card", onClick: () => setEditingPattern(p.id), style: { cursor: "pointer" } },
+                React.createElement("p", { style: { fontWeight: 600, fontSize: 12, marginBottom: 1 } }, p.label),
+                React.createElement("p", { style: { fontSize: 11, color: "#6b7280" } }, p.desc)
+              )
+          )
+        ),
+
+        // ======== FACTS TAB (with sources) ========
+        tab === "facts" && React.createElement("div", null,
+          React.createElement("h4", { style: { fontSize: 12, fontWeight: 600, marginBottom: 8 } }, "Statistics (" + kb.facts.stats.length + ")"),
+          kb.facts.stats.map((stat, i) => React.createElement("div", { key: i, className: "kb-card", style: { padding: 8 } },
+            editingStat === i
+              ? React.createElement("div", null,
+                  React.createElement("div", { style: { display: "flex", gap: 6, marginBottom: 6 } },
+                    React.createElement("input", { className: "edit-input", style: { width: 80, flexShrink: 0 }, value: stat.s, placeholder: "Stat", onChange: (e) => { const ns = [...kb.facts.stats]; ns[i] = {...ns[i], s: e.target.value}; save({...kb, facts: {...kb.facts, stats: ns}}); } }),
+                    React.createElement("input", { className: "edit-input", value: stat.c, placeholder: "Description", onChange: (e) => { const ns = [...kb.facts.stats]; ns[i] = {...ns[i], c: e.target.value}; save({...kb, facts: {...kb.facts, stats: ns}}); } })
+                  ),
+                  React.createElement("input", { className: "edit-input", style: { marginBottom: 6 }, value: stat.src || "", placeholder: "Source (e.g., John Jay College)", onChange: (e) => { const ns = [...kb.facts.stats]; ns[i] = {...ns[i], src: e.target.value}; save({...kb, facts: {...kb.facts, stats: ns}}); } }),
+                  React.createElement("input", { className: "edit-input", style: { marginBottom: 6 }, value: stat.url || "", placeholder: "URL (optional)", onChange: (e) => { const ns = [...kb.facts.stats]; ns[i] = {...ns[i], url: e.target.value}; save({...kb, facts: {...kb.facts, stats: ns}}); } }),
+                  React.createElement("div", { style: { display: "flex", gap: 4, justifyContent: "flex-end" } },
+                    React.createElement("button", { className: "small-btn danger", onClick: () => { save({...kb, facts: {...kb.facts, stats: kb.facts.stats.filter((_, j) => j !== i)}}); setEditingStat(null); } }, "×"),
+                    React.createElement("button", { className: "small-btn", onClick: () => setEditingStat(null) }, "Done")
+                  )
+                )
+              : React.createElement("div", { onClick: () => setEditingStat(i), style: { cursor: "pointer" } },
+                  React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center" } },
+                    React.createElement("span", { style: { fontWeight: 700, fontSize: 13, color: "#111", minWidth: 60 } }, stat.s),
+                    React.createElement("span", { style: { fontSize: 11, color: "#6b7280" } }, stat.c)
+                  ),
+                  stat.src && React.createElement("p", { style: { fontSize: 10, color: "#9ca3af", marginTop: 2, paddingLeft: 68 } }, "Source: " + stat.src + (stat.url ? " ↗" : ""))
+                )
+          )),
+          React.createElement("button", { className: "small-btn primary", style: { marginTop: 6 }, onClick: () => { save({...kb, facts: {...kb.facts, stats: [...kb.facts.stats, { s: "NEW", c: "description", src: "", url: "" }]}}); setEditingStat(kb.facts.stats.length); } }, "+ Add Stat"),
+
+          React.createElement("h4", { style: { fontSize: 12, fontWeight: 600, marginTop: 16, marginBottom: 8 } }, "Bail Facts (" + kb.facts.bail.length + ")"),
+          kb.facts.bail.map((fact, i) => React.createElement("div", { key: i, className: "kb-card", style: { padding: 8 } },
+            editingFact === "b" + i
+              ? React.createElement("div", null,
+                  React.createElement("textarea", { className: "edit-textarea", value: typeof fact === "string" ? fact : fact.text, onChange: (e) => { const nf = [...kb.facts.bail]; nf[i] = e.target.value; save({...kb, facts: {...kb.facts, bail: nf}}); } }),
+                  React.createElement("div", { style: { display: "flex", gap: 4, justifyContent: "flex-end", marginTop: 4 } },
+                    React.createElement("button", { className: "small-btn danger", onClick: () => { save({...kb, facts: {...kb.facts, bail: kb.facts.bail.filter((_, j) => j !== i)}}); setEditingFact(null); } }, "×"),
+                    React.createElement("button", { className: "small-btn", onClick: () => setEditingFact(null) }, "Done")
+                  )
+                )
+              : React.createElement("p", { style: { fontSize: 11, color: "#374151", cursor: "pointer" }, onClick: () => setEditingFact("b" + i) }, typeof fact === "string" ? fact : fact.text)
+          )),
+          React.createElement("button", { className: "small-btn primary", style: { marginTop: 6 }, onClick: () => { save({...kb, facts: {...kb.facts, bail: [...kb.facts.bail, "New bail fact..."]}}); setEditingFact("b" + kb.facts.bail.length); } }, "+ Add"),
+
+          React.createElement("h4", { style: { fontSize: 12, fontWeight: 600, marginTop: 16, marginBottom: 8 } }, "Discovery Facts (" + kb.facts.discovery.length + ")"),
+          kb.facts.discovery.map((fact, i) => React.createElement("div", { key: i, className: "kb-card", style: { padding: 8 } },
+            editingFact === "d" + i
+              ? React.createElement("div", null,
+                  React.createElement("textarea", { className: "edit-textarea", value: typeof fact === "string" ? fact : fact.text, onChange: (e) => { const nf = [...kb.facts.discovery]; nf[i] = e.target.value; save({...kb, facts: {...kb.facts, discovery: nf}}); } }),
+                  React.createElement("div", { style: { display: "flex", gap: 4, justifyContent: "flex-end", marginTop: 4 } },
+                    React.createElement("button", { className: "small-btn danger", onClick: () => { save({...kb, facts: {...kb.facts, discovery: kb.facts.discovery.filter((_, j) => j !== i)}}); setEditingFact(null); } }, "×"),
+                    React.createElement("button", { className: "small-btn", onClick: () => setEditingFact(null) }, "Done")
+                  )
+                )
+              : React.createElement("p", { style: { fontSize: 11, color: "#374151", cursor: "pointer" }, onClick: () => setEditingFact("d" + i) }, typeof fact === "string" ? fact : fact.text)
+          )),
+          React.createElement("button", { className: "small-btn primary", style: { marginTop: 6 }, onClick: () => { save({...kb, facts: {...kb.facts, discovery: [...kb.facts.discovery, "New discovery fact..."]}}); setEditingFact("d" + kb.facts.discovery.length); } }, "+ Add")
+        ),
+
+        // ======== ACTORS TAB (with articles tracking) ========
+        tab === "actors" && React.createElement("div", null,
+          React.createElement("p", { style: { fontSize: 11, color: "#6b7280", marginBottom: 10 } }, "Known sources of misinformation. Actors are automatically flagged when detected in analyzed articles."),
+          Object.entries(kb.actors).map(([key, actor]) => React.createElement("div", { key, className: "kb-card" },
+            editingActor === key
+              ? React.createElement("div", null,
+                  React.createElement("input", { className: "edit-input", value: actor.name, style: { marginBottom: 6, fontWeight: 600 }, onChange: (e) => { save({...kb, actors: {...kb.actors, [key]: {...actor, name: e.target.value}}}); } }),
+                  React.createElement("textarea", { className: "edit-textarea", value: actor.note, placeholder: "Describe their pattern of misinformation...", onChange: (e) => { save({...kb, actors: {...kb.actors, [key]: {...actor, note: e.target.value}}}); } }),
+                  (actor.articles && actor.articles.length > 0) && React.createElement("div", { style: { marginTop: 6, padding: 6, background: "#f9fafb", borderRadius: 6, fontSize: 10, color: "#6b7280" } },
+                    React.createElement("p", { style: { fontWeight: 600, marginBottom: 2 } }, "Article history (" + actor.articles.length + "):"),
+                    actor.articles.slice(-5).map((a, ai) => React.createElement("p", { key: ai }, "• " + a.date + " — " + (a.title || a.summary || "Article")))
+                  ),
+                  React.createElement("div", { style: { display: "flex", gap: 4, justifyContent: "flex-end", marginTop: 6 } },
+                    React.createElement("button", { className: "small-btn danger", onClick: () => { const na = {...kb.actors}; delete na[key]; save({...kb, actors: na}); setEditingActor(null); } }, "Delete"),
+                    React.createElement("button", { className: "small-btn primary", onClick: () => setEditingActor(null) }, "Done")
+                  )
+                )
+              : React.createElement("div", { onClick: () => setEditingActor(key), style: { cursor: "pointer" } },
+                  React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
+                    React.createElement("p", { style: { fontWeight: 600, fontSize: 12 } }, actor.name),
+                    React.createElement("div", { style: { display: "flex", gap: 4, alignItems: "center" } },
+                      (actor.articles && actor.articles.length > 0) && React.createElement("span", { style: { fontSize: 9, padding: "1px 6px", background: "#fef2f2", color: "#dc2626", borderRadius: 10, fontWeight: 600 } }, actor.articles.length + " articles"),
+                      actor.lastSeen && React.createElement("span", { style: { fontSize: 9, color: "#9ca3af" } }, "Last: " + actor.lastSeen)
+                    )
+                  ),
+                  React.createElement("p", { style: { fontSize: 11, color: "#6b7280" } }, actor.note)
+                )
+          )),
+          React.createElement("button", { className: "small-btn primary", style: { marginTop: 6 }, onClick: () => {
+            const id = "actor_" + Date.now();
+            save({...kb, actors: {...kb.actors, [id]: { name: "New Actor", note: "Describe...", articles: [], lastSeen: "" }}});
+            setEditingActor(id);
+          }}, "+ Add Actor")
+        ),
+
+        // ======== FEEDBACK TAB (expanded) ========
+        tab === "feedback" && React.createElement("div", null,
+          React.createElement("p", { style: { fontSize: 11, color: "#6b7280", marginBottom: 10 } }, "Log corrections, tone issues, missing nuance, and any other feedback. This builds institutional knowledge that improves future outputs."),
+
+          // Feedback type selector
+          React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 } },
+            feedbackTypes.map(ft => React.createElement("button", {
+              key: ft.id,
+              onClick: () => setFeedbackType(ft.id),
+              style: { padding: "3px 8px", fontSize: 10, borderRadius: 12, border: "2px solid " + (feedbackType === ft.id ? ft.color : "#e5e7eb"), background: feedbackType === ft.id ? ft.color + "15" : "white", color: feedbackType === ft.id ? ft.color : "#6b7280", cursor: "pointer", fontWeight: feedbackType === ft.id ? 600 : 400 }
+            }, ft.label))
+          ),
+          React.createElement("p", { style: { fontSize: 10, color: "#9ca3af", marginBottom: 8 } }, feedbackTypes.find(ft => ft.id === feedbackType)?.desc),
+
+          React.createElement("textarea", { className: "edit-textarea", style: { minHeight: 70 }, value: feedbackText, onChange: (e) => setFeedbackText(e.target.value),
+            placeholder: feedbackType === "correction" ? "Describe the factual error and what the correct information is..."
+              : feedbackType === "tone" ? "What was wrong with the tone? Paste the problematic text and describe how it should sound instead..."
+              : feedbackType === "nuance" ? "What context or nuance was missing? What should have been included?"
+              : feedbackType === "specificity" ? "What specific claims from the article were not addressed?"
+              : feedbackType === "addition" ? "What new data, source, talking point, or fact should be added to the knowledge base?"
+              : "Share any feedback or suggestions for improvement..."
+          }),
+          React.createElement("button", { className: "small-btn primary", style: { marginTop: 6 }, disabled: !feedbackText.trim(), onClick: () => {
+            const fb = [...(kb.feedback || []), { text: feedbackText, type: feedbackType, date: new Date().toISOString(), id: Date.now(), outputTab: activeOutputTab || "general" }];
+            save({...kb, feedback: fb});
+            setFeedbackText("");
+          }}, "Log Feedback"),
+
+          // Feedback entries
+          React.createElement("div", { style: { marginTop: 12 } },
+            (kb.feedback || []).length === 0
+              ? React.createElement("p", { style: { fontSize: 11, color: "#9ca3af", textAlign: "center", padding: 16, border: "1px dashed #e5e7eb", borderRadius: 8 } }, "No feedback logged yet. After generating a response, come here to note what worked and what didn't.")
+              : React.createElement("div", null,
+                  React.createElement("p", { style: { fontSize: 10, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 } }, (kb.feedback || []).length + " entries"),
+                  (kb.feedback || []).slice().reverse().map(fb => {
+                    const ftConfig = feedbackTypes.find(ft => ft.id === fb.type) || feedbackTypes[5];
+                    return React.createElement("div", { key: fb.id, className: "kb-card", style: { padding: 8, borderLeft: "3px solid " + ftConfig.color } },
+                      React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 4 } },
+                        React.createElement("span", { style: { padding: "1px 6px", background: ftConfig.color + "15", color: ftConfig.color, fontSize: 9, borderRadius: 10, fontWeight: 600, textTransform: "uppercase" } }, ftConfig.label),
+                        React.createElement("button", { className: "small-btn danger", onClick: () => { save({...kb, feedback: (kb.feedback || []).filter(f => f.id !== fb.id)}); } }, "×")
+                      ),
+                      React.createElement("p", { style: { fontSize: 11, color: "#374151", marginBottom: 2 } }, fb.text),
+                      React.createElement("p", { style: { fontSize: 10, color: "#9ca3af" } }, new Date(fb.date).toLocaleDateString() + " at " + new Date(fb.date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))
+                    );
+                  })
+                )
+          )
+        ),
+
+        // ======== EXPORT TAB ========
+        tab === "export" && React.createElement("div", null,
+          React.createElement("div", { style: { display: "flex", gap: 8, marginBottom: 16 } },
+            React.createElement("button", { className: "small-btn primary", onClick: () => {
+              const blob = new Blob([JSON.stringify(kb, null, 2)], { type: "application/json" });
+              const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "jnf-kb-" + new Date().toISOString().split("T")[0] + ".json"; a.click();
+            }}, "Export JSON"),
+            React.createElement("button", { className: "small-btn", onClick: () => { save(JSON.parse(JSON.stringify(DEFAULT_KB))); } }, "Reset Defaults")
+          ),
+          React.createElement("textarea", { className: "edit-textarea", style: { minHeight: 80 }, value: importText, onChange: (e) => setImportText(e.target.value), placeholder: "Paste exported JSON to import..." }),
+          React.createElement("button", { className: "small-btn primary", style: { marginTop: 6 }, disabled: !importText.trim(), onClick: () => {
+            try { const imp = JSON.parse(importText); if (imp.facts && imp.patterns) { save(imp); setImportText(""); } else { alert("Invalid format."); } } catch(e) { alert("Invalid JSON."); }
+          }}, "Import"),
+          React.createElement("div", { style: { marginTop: 16, padding: 12, background: "#f9fafb", borderRadius: 8, fontSize: 11, color: "#6b7280" } },
+            React.createElement("p", null, kb.patterns.length + " patterns, " + kb.facts.stats.length + " stats, " + Object.keys(kb.actors).length + " actors, " + (kb.feedback || []).length + " feedback entries, " + (kb.voice?.trainingDocs || []).length + " training docs")
+          )
+        )
+      )
+    )
+  );
+}
+
+// ============================================================
+// MAIN APP
+// ============================================================
+function App() {
+  const [kb, setKB] = useState(() => loadKB());
+  const [data, setData] = useState(null);
+  const [lastInput, setLastInput] = useState(null);
+  const [activeTab, setActiveTab] = useState("rebuttal");
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [showTraining, setShowTraining] = useState(false);
+  const [variationSeed, setVariationSeed] = useState(1);
+
+  // Re-generate when KB changes and we have existing data
+  const handleAnalyze = (text, url, hasImage) => {
+    setLastInput({ text, url, hasImage });
+    setIsProcessing(true);
+    setTimeout(() => {
+      const result = generateAll(text, url, hasImage, kb, variationSeed);
+      setData(result);
+      setIsProcessing(false);
+      setActiveTab("rebuttal");
+
+      // Auto-update actors when detected in article
+      const detectedActors = result.meta && result.meta.analysis && result.meta.analysis.namedActors;
+      if (detectedActors && detectedActors.length > 0) {
+        const now = new Date().toISOString().slice(0, 10);
+        const snippet = (text || "").slice(0, 80).replace(/\s+/g, " ").trim();
+        const articleEntry = { title: snippet + (snippet.length >= 80 ? "..." : ""), url: url || "", date: now };
+        const updatedActors = { ...kb.actors };
+        detectedActors.forEach(actorId => {
+          if (updatedActors[actorId]) {
+            const existing = updatedActors[actorId].articles || [];
+            // Avoid duplicates based on same-day + same snippet
+            const isDupe = existing.some(a => a.date === now && a.title === articleEntry.title);
+            if (!isDupe) {
+              updatedActors[actorId] = {
+                ...updatedActors[actorId],
+                articles: [...existing, articleEntry],
+                lastSeen: now
+              };
+            }
+          }
+        });
+        const newKB = { ...kb, actors: updatedActors };
+        setKB(newKB);
+        localStorage.setItem("jnf_kb_v5", JSON.stringify(newKB));
+      }
+    }, 1200);
+  };
+
+  // When KB changes and we have active data, regenerate in real time
+  useEffect(() => {
+    if (lastInput && data) {
+      setData(generateAll(lastInput.text, lastInput.url, lastInput.hasImage, kb, variationSeed));
+    }
+  }, [kb, variationSeed]);
+
+  const handleRegenerate = () => { setVariationSeed(prev => prev + 1); };
+  const handleReset = () => { setData(null); setLastInput(null); setActiveTab("rebuttal"); setVariationSeed(1); };
+
+  return React.createElement("div", { style: { minHeight: "100vh", background: "#f9fafb" } },
+    React.createElement(TrainingPanel, { kb, setKB, open: showTraining, onClose: () => setShowTraining(false), activeOutputTab: activeTab }),
+
+    React.createElement("div", { className: "main-wrap" + (showTraining ? " shifted" : "") },
+      // Header
+      React.createElement("div", { style: { background: "white", borderBottom: "1px solid #e5e7eb", position: "sticky", top: 0, zIndex: 10 } },
+        React.createElement("div", { style: { maxWidth: 1152, margin: "0 auto", padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center" } },
+          React.createElement("div", null,
+            React.createElement("h1", { style: { fontSize: 18, fontWeight: 700, margin: 0 } }, "The Flip Side"),
+            React.createElement("p", { style: { fontSize: 12, color: "#6b7280", margin: 0 } }, "Misinformation Rapid Response Tool — NY Bail & Discovery Reform")
+          ),
+          React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+            React.createElement("button", { onClick: () => setShowTraining(!showTraining), style: { padding: "4px 12px", fontSize: 12, color: showTraining ? "white" : "#111", border: "1px solid " + (showTraining ? "#111" : "#e5e7eb"), borderRadius: 8, background: showTraining ? "#111827" : "white", cursor: "pointer", fontWeight: 500 } }, showTraining ? "✕ Close Training" : "⚙ Training Studio"),
+            data && React.createElement("button", { onClick: handleReset, style: { padding: "4px 12px", fontSize: 12, color: "#6b7280", border: "1px solid #e5e7eb", borderRadius: 8, background: "white", cursor: "pointer" } }, "New Claim"),
+            React.createElement("span", { style: { padding: "4px 8px", background: "#dcfce7", color: "#166534", fontSize: 11, borderRadius: 12, fontWeight: 500 } }, "PROTOTYPE v5"),
+            React.createElement("span", { style: { padding: "4px 8px", background: "#f3f4f6", color: "#6b7280", fontSize: 11, borderRadius: 12 } }, "Zealous")
+          )
+        )
+      ),
+
+      React.createElement("div", { style: { maxWidth: 1152, margin: "0 auto", padding: "24px 16px" } },
+        React.createElement(InputSection, { onAnalyze: handleAnalyze, isProcessing }),
+
+        // Examples — ALWAYS visible
+        !isProcessing && React.createElement("div", { style: { marginBottom: 24 } },
+          React.createElement("p", { style: { fontSize: 11, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: 1, marginBottom: 12 } }, "Try a real example"),
+          React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 8 } },
+            EXAMPLES.map((ex, i) => React.createElement("button", {
+              key: i, onClick: () => handleAnalyze(ex.text, null, false),
+              style: { textAlign: "left", padding: 12, background: "white", border: "1px solid #e5e7eb", borderRadius: 8, cursor: "pointer", transition: "all 0.15s" },
+              onMouseOver: (e) => e.currentTarget.style.borderColor = "#9ca3af",
+              onMouseOut: (e) => e.currentTarget.style.borderColor = "#e5e7eb",
+            },
+              React.createElement("span", { style: { display: "block", fontSize: 12, fontWeight: 600, color: "#374151", marginBottom: 4 } }, ex.label),
+              React.createElement("span", { className: "line-clamp-2", style: { display: "block", fontSize: 11, color: "#9ca3af" } }, ex.text)
+            ))
+          )
+        ),
+
+        isProcessing && React.createElement("div", { style: { display: "flex", justifyContent: "center", padding: "64px 0" } },
+          React.createElement("div", { style: { textAlign: "center" } },
+            React.createElement("div", { className: "animate-spin", style: { width: 32, height: 32, border: "2px solid #d1d5db", borderTop: "2px solid #111", borderRadius: "50%", margin: "0 auto 12px" } }),
+            React.createElement("p", { style: { fontSize: 14, color: "#6b7280" } }, "Analyzing article and generating responses..."),
+            React.createElement("p", { style: { fontSize: 12, color: "#9ca3af", marginTop: 4 } }, "Extracting specific claims • Building targeted rebuttals • 18 output formats")
+          )
+        ),
+
+        data && !isProcessing && React.createElement("div", { style: { display: "flex", gap: 16 } },
+          React.createElement("div", { style: { width: 192, flexShrink: 0 } },
+            React.createElement("div", { style: { position: "sticky", top: 64 } },
+              CATEGORIES.map((cat, ci) => React.createElement("div", { key: ci, style: { marginBottom: 12 } },
+                React.createElement("p", { style: { fontSize: 10, fontWeight: 700, color: "#9ca3af", textTransform: "uppercase", letterSpacing: 1.5, marginBottom: 4, paddingLeft: 8 } }, cat.label),
+                cat.tabs.map(tabItem => React.createElement("button", {
+                  key: tabItem.id, onClick: () => setActiveTab(tabItem.id),
+                  className: "sidebar-btn" + (activeTab === tabItem.id ? " active" : ""),
+                  style: { display: "block", width: "100%", textAlign: "left", padding: "6px 8px", fontSize: 12, borderRadius: 6, border: "none", cursor: "pointer", marginBottom: 2, background: activeTab === tabItem.id ? "#111827" : "transparent", color: activeTab === tabItem.id ? "white" : "#6b7280" }
+                }, tabItem.icon + " " + tabItem.label))
+              )),
+              React.createElement("div", { style: { marginTop: 16, paddingTop: 12, borderTop: "1px solid #e5e7eb" } },
+                React.createElement("p", { style: { fontSize: 11, color: "#9ca3af", paddingLeft: 8 } }, "All drafts need review"),
+                data.meta.claims.length > 0 && React.createElement("p", { style: { fontSize: 11, color: "#2563eb", paddingLeft: 8, marginTop: 4, fontWeight: 500 } }, data.meta.claims.length + " claims extracted")
+              )
+            )
+          ),
+          React.createElement("div", { style: { flex: 1, minWidth: 0 } },
+            React.createElement("div", { style: { background: "white", borderRadius: 12, border: "1px solid #e5e7eb", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" } },
+              React.createElement("div", { style: { borderBottom: "1px solid #f3f4f6", padding: "12px 20px", display: "flex", justifyContent: "space-between", alignItems: "center" } },
+                React.createElement("h3", { style: { fontWeight: 600, fontSize: 14, margin: 0 } }, (ALL_TABS.find(t => t.id === activeTab)?.icon || "") + " " + (ALL_TABS.find(t => t.id === activeTab)?.label || "")),
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+                  React.createElement("button", { onClick: handleRegenerate, style: { padding: "4px 10px", background: "#f3f4f6", border: "1px solid #d1d5db", borderRadius: 6, fontSize: 11, cursor: "pointer", display: "flex", alignItems: "center", gap: 4, color: "#374151", fontWeight: 500 }, title: "Generate a new variation" }, "\u21BB Regenerate"),
+                  React.createElement("span", { style: { padding: "2px 8px", background: "#fef3c7", color: "#a16207", fontSize: 11, borderRadius: 4 } }, "Draft — Needs Review")
+                )
+              ),
+              React.createElement("div", { style: { padding: 20 } }, React.createElement(OutputPanel, { data, activeTab, kb })),
+              React.createElement("div", { style: { borderTop: "1px solid #f3f4f6", padding: "8px 20px", background: "#f9fafb", borderRadius: "0 0 12px 12px" } },
+                React.createElement("p", { style: { fontSize: 11, color: "#9ca3af" } }, "Knowledge base: " + (kb.voice?.signoff || "justicenotfear.org") + " + DCJ/John Jay + Brennan Center | Human review required")
+              )
+            )
+          )
+        )
+      ),
+
+      // Footer
+      React.createElement("div", { style: { maxWidth: 1152, margin: "0 auto", padding: "32px 16px" } },
+        React.createElement("div", { style: { border: "1px dashed #d1d5db", borderRadius: 8, padding: 16, background: "white" } },
+          React.createElement("h3", { style: { fontSize: 10, fontWeight: 700, color: "#9ca3af", textTransform: "uppercase", letterSpacing: 1.5, marginBottom: 8 } }, "Prototype v4 Architecture"),
+          React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16, fontSize: 12, color: "#6b7280" } },
+            React.createElement("div", null, React.createElement("p", { style: { fontWeight: 600, color: "#374151", marginBottom: 4 } }, "Article Analysis"), "Extracts WHO said WHAT, identifies specific factual claims, builds targeted rebuttals that address exact language used."),
+            React.createElement("div", null, React.createElement("p", { style: { fontWeight: 600, color: "#374151", marginBottom: 4 } }, "Training Studio"), "Slide-out panel. Edit patterns, facts, stats, actors, voice. Log corrections. Export/import KB. Changes apply in real time."),
+            React.createElement("div", null, React.createElement("p", { style: { fontWeight: 600, color: "#374151", marginBottom: 4 } }, "18 Output Formats"), "Social (4), press (4), advocacy (3), outreach (3), internal (4). All reference specific claims from the article."),
+            React.createElement("div", null, React.createElement("p", { style: { fontWeight: 600, color: "#374151", marginBottom: 4 } }, "Human-in-the-Loop"), "All outputs marked as drafts. Corrections log builds institutional knowledge. Production: Claude API.")
+          )
+        )
+      )
+    )
+  );
+}
+
+ReactDOM.render(React.createElement(App), document.getElementById("root"));
+</script>
+</body>
+</html>
